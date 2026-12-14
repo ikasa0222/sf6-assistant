@@ -105,22 +105,30 @@ class Sf6Rank {
     if (lp >= 5800) return const Sf6Rank(tier: RankTier.silver, nameZh: '白银', nameEn: 'Silver 2', color: AppColors.rankSilver, minLp: 5800, maxLp: 6599, star: 2, nextRankLp: 6600, nextRankName: '白银 3星');
     if (lp >= 5000) return const Sf6Rank(tier: RankTier.silver, nameZh: '白银', nameEn: 'Silver 1', color: AppColors.rankSilver, minLp: 5000, maxLp: 5799, star: 1, nextRankLp: 5800, nextRankName: '白银 2星');
 
-    // Bronze
-    if (lp >= 3000) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze', color: AppColors.rankBronze, minLp: 3000, maxLp: 4999, star: 1, nextRankLp: 5000, nextRankName: '白银 1星');
+    // Bronze (3000 - 4999, 400 LP per star)
+    if (lp >= 4600) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze 5', color: AppColors.rankBronze, minLp: 4600, maxLp: 4999, star: 5, nextRankLp: 5000, nextRankName: '白银 1星');
+    if (lp >= 4200) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze 4', color: AppColors.rankBronze, minLp: 4200, maxLp: 4599, star: 4, nextRankLp: 4600, nextRankName: '青铜 5星');
+    if (lp >= 3800) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze 3', color: AppColors.rankBronze, minLp: 3800, maxLp: 4199, star: 3, nextRankLp: 4200, nextRankName: '青铜 4星');
+    if (lp >= 3400) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze 2', color: AppColors.rankBronze, minLp: 3400, maxLp: 3799, star: 2, nextRankLp: 3800, nextRankName: '青铜 3星');
+    if (lp >= 3000) return const Sf6Rank(tier: RankTier.bronze, nameZh: '青铜', nameEn: 'Bronze 1', color: AppColors.rankBronze, minLp: 3000, maxLp: 3399, star: 1, nextRankLp: 3400, nextRankName: '青铜 2星');
 
-    // Iron
-    if (lp >= 1200) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron', color: AppColors.rankIron, minLp: 1200, maxLp: 2999, star: 1, nextRankLp: 3000, nextRankName: '青铜 1星');
+    // Iron (1000 - 2999, 400 LP per star)
+    if (lp >= 2600) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron 5', color: AppColors.rankIron, minLp: 2600, maxLp: 2999, star: 5, nextRankLp: 3000, nextRankName: '青铜 1星');
+    if (lp >= 2200) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron 4', color: AppColors.rankIron, minLp: 2200, maxLp: 2599, star: 4, nextRankLp: 2600, nextRankName: '生铁 5星');
+    if (lp >= 1800) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron 3', color: AppColors.rankIron, minLp: 1800, maxLp: 2199, star: 3, nextRankLp: 2200, nextRankName: '生铁 4星');
+    if (lp >= 1400) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron 2', color: AppColors.rankIron, minLp: 1400, maxLp: 1799, star: 2, nextRankLp: 1800, nextRankName: '生铁 3星');
+    if (lp >= 1000) return const Sf6Rank(tier: RankTier.iron, nameZh: '生铁', nameEn: 'Iron 1', color: AppColors.rankIron, minLp: 1000, maxLp: 1399, star: 1, nextRankLp: 1400, nextRankName: '生铁 2星');
 
-    // Rookie
+    // Rookie (0 - 999)
     return const Sf6Rank(
       tier: RankTier.rookie,
       nameZh: '新手',
       nameEn: 'Rookie',
       color: AppColors.rankRookie,
       minLp: 0,
-      maxLp: 1199,
-      star: 1,
-      nextRankLp: 1200,
+      maxLp: 999,
+      star: 0,
+      nextRankLp: 1000,
       nextRankName: '生铁 1星',
     );
   }

@@ -119,7 +119,7 @@ class UpdateService extends ChangeNotifier {
         return release;
       }
     } catch (e) {
-      _errorMessage = '检测更新异常: $e';
+      _errorMessage = '检测更新异常: ${AppLogger.sanitizeMessage(e.toString())}';
       AppLogger.instance.warn('UpdateService', '检查更新失败 (网络离线或接口超限): $e');
     }
 
@@ -133,8 +133,15 @@ class UpdateService extends ChangeNotifier {
 
   int _compareVersions(String v1, String v2) {
     try {
-      final s1 = v1.toLowerCase().replaceFirst(RegExp(r'^v'), '').trim();
-      final s2 = v2.toLowerCase().replaceFirst(RegExp(r'^v'), '').trim();
+      final clean1 = v1.toLowerCase().replaceFirst(RegExp(r'^v'), '').split('+').first.trim();
+      final clean2 = v2.toLowerCase().replaceFirst(RegExp(r'^v'), '').split('+').first.trim();
+
+      final split1 = clean1.split('-');
+      final split2 = clean2.split('-');
+      final base1 = split1.first;
+      final base2 = split2.first;
+      final pre1 = split1.length > 1 ? split1.sublist(1).join('-') : '';
+      final pre2 = split2.length > 1 ? split2.sublist(1).join('-') : '';
 
       List<int> toParts(String str) {
         final rawParts = str.split('.');
@@ -159,8 +166,8 @@ class UpdateService extends ChangeNotifier {
         return nums;
       }
 
-      final p1 = toParts(s1);
-      final p2 = toParts(s2);
+      final p1 = toParts(base1);
+      final p2 = toParts(base2);
 
       final maxLen = p1.length > p2.length ? p1.length : p2.length;
       for (int i = 0; i < maxLen; i++) {
@@ -168,7 +175,11 @@ class UpdateService extends ChangeNotifier {
         final val2 = i < p2.length ? p2[i] : 0;
         if (val1 != val2) return val1.compareTo(val2);
       }
-      return 0;
+
+      if (pre1.isEmpty && pre2.isEmpty) return 0;
+      if (pre1.isEmpty) return 1; // stable release > pre-release
+      if (pre2.isEmpty) return -1;
+      return pre1.compareTo(pre2);
     } catch (_) {
       return 0;
     }
@@ -233,14 +244,14 @@ class UpdateService extends ChangeNotifier {
                   backgroundColor: AppColors.winGreen,
                   foregroundColor: Colors.black,
                 ),
-                icon: const Icon(Icons.speed, size: 16),
-                label: const Text('国内高速下载', style: TextStyle(fontWeight: FontWeight.bold)),
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('复制镜像链接', style: TextStyle(fontWeight: FontWeight.bold)),
                 onPressed: () {
                   Navigator.of(ctx).pop();
                   Clipboard.setData(ClipboardData(text: release.mirrorDownloadUrl));
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('已复制国内高速下载直链: ${release.mirrorDownloadUrl}'),
+                      content: Text('已复制国内镜像下载链接至剪贴板，请在浏览器打开: ${release.mirrorDownloadUrl}'),
                       backgroundColor: AppColors.winGreen,
                     ),
                   );
@@ -251,14 +262,14 @@ class UpdateService extends ChangeNotifier {
                 backgroundColor: AppColors.accentNeonCyan,
                 foregroundColor: Colors.black,
               ),
-              icon: const Icon(Icons.open_in_browser, size: 16),
-              label: const Text('GitHub 直达', style: TextStyle(fontWeight: FontWeight.bold)),
+              icon: const Icon(Icons.link, size: 16),
+              label: const Text('复制 GitHub 链接', style: TextStyle(fontWeight: FontWeight.bold)),
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Clipboard.setData(ClipboardData(text: release.apkDownloadUrl ?? release.htmlUrl));
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('已复制 GitHub 官方下载链接至剪贴板！'),
+                    content: Text('已复制 GitHub 下载链接至剪贴板，请在浏览器打开'),
                     backgroundColor: AppColors.accentNeonCyan,
                   ),
                 );

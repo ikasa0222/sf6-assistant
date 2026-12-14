@@ -27,8 +27,8 @@ class AppLogger {
   AppLogger._();
   static final AppLogger instance = AppLogger._();
 
-  static const String currentAppVersion = 'v1.2.8';
-  static const String currentBuildNumber = '2800';
+  static const String currentAppVersion = 'v1.2.9';
+  static const String currentBuildNumber = '2900';
   final List<LogEntry> _logs = [];
   static const int _maxLogs = 600;
   static const String _crashLogPrefKey = 'sf6_persisted_crash_logs';
@@ -113,10 +113,52 @@ class AppLogger {
       }
       return '[$code] 接口响应异常 (请确认网络连接或稍后重试)';
     }
-    if (message.length > 300 && message.contains('DioException')) {
-      return message.split('\n').first;
+    var sanitized = message
+        .replaceAllMapped(
+          RegExp(
+            r'''(["']?)\b(set-cookie|cookie)\1\s*[:=]\s*(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s;,\n\]\}]+(?:\s*;\s*[a-z0-9_.\-]+(?:=(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s;,\n\]\}]+))?)*)''',
+            caseSensitive: false,
+          ),
+          (m) {
+            final quote = m[1]!;
+            final key = m[2]!;
+            return quote.isNotEmpty
+                ? '$quote$key$quote: $quote[REDACTED]$quote'
+                : '$key: [REDACTED]';
+          },
+        )
+        .replaceAllMapped(
+          RegExp(
+            r'''(["']?)\b(authorization)\1\s*([:=])\s*(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;\]\}\n"']+)''',
+            caseSensitive: false,
+          ),
+          (m) {
+            final quote = m[1]!;
+            final key = m[2]!;
+            final sep = m[3] == ':' ? ': ' : '=';
+            return quote.isNotEmpty
+                ? '$quote$key$quote$sep$quote[REDACTED]$quote'
+                : '$key: [REDACTED]';
+          },
+        )
+        .replaceAllMapped(
+          RegExp(
+            r'''(["']?)\b((?:(?:access|refresh|auth|csrf|id|cookie)_?)?(?:session(?:_id)?|token|secret|password|passwd))\1\s*([:=])\s*(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?:(?:Bearer|Basic)\s+)?[^\s&;,\n\]\}"']+)''',
+            caseSensitive: false,
+          ),
+          (m) {
+            final quote = m[1]!;
+            final key = m[2]!;
+            final sep = m[3] == ':' ? ': ' : '=';
+            return quote.isNotEmpty
+                ? '$quote$key$quote$sep$quote[REDACTED]$quote'
+                : '$key$sep[REDACTED]';
+          },
+        );
+    if (sanitized.length > 300 && sanitized.contains('DioException')) {
+      return sanitized.split('\n').first;
     }
-    return message;
+    return sanitized;
   }
 
   void _add(String level, String tag, String message) {
@@ -158,6 +200,19 @@ class AppLogger {
     return takeList.map((e) => e.toString()).join('\n');
   }
 
+  String _resolveRuntimeEnvLabel() {
+    final platformName = switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'Android',
+      TargetPlatform.iOS => 'iOS',
+      TargetPlatform.windows => 'Windows',
+      TargetPlatform.macOS => 'macOS',
+      TargetPlatform.linux => 'Linux',
+      TargetPlatform.fuchsia => 'Fuchsia',
+    };
+    final buildMode = kReleaseMode ? 'Release' : (kProfileMode ? 'Profile' : 'Debug');
+    return '$platformName $buildMode';
+  }
+
   /// Builds a concise summary report (~15 lines) ideal for fast sharing with developer
   String buildConciseDiagnosticSummary({
     String appVersion = currentAppVersion,
@@ -174,7 +229,7 @@ class AppLogger {
     final nowStr = DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
     final sb = StringBuffer();
     sb.writeln('【街霸6助手 - 运行诊断摘要】 ($nowStr)');
-    sb.writeln('版本: $appVersion | 构建: $buildNumber | 环境: Android Release');
+    sb.writeln('版本: $appVersion | 构建: $buildNumber | 环境: ${_resolveRuntimeEnvLabel()}');
     sb.writeln('账号: $activeAccountName (Short ID: $activeShortId, 平台: $activePlatformName)');
     sb.writeln('段位: $activeLp LP | $activeMr MR' + (clubName.isNotEmpty ? ' | 战队: [$clubName]' : ''));
     sb.writeln('本地 SQLite 对局库: 已缓存 $dbBattleRecordsCount 场历史战绩');

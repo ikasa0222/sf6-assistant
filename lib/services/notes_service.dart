@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sf6_tracker/core/storage/database_helper.dart';
 import 'package:sf6_tracker/models/player_note.dart';
 
 class NotesService extends ChangeNotifier {
   final DatabaseHelper _db = DatabaseHelper.instance;
+  static const String _seededPrefKey = 'sf6_master_notes_seeded_v1';
 
   List<PlayerNote> _notes = [];
   bool _isLoading = false;
@@ -13,7 +15,30 @@ class NotesService extends ChangeNotifier {
 
   List<PlayerNote> getNotesForCharacter(String characterId) {
     final target = characterId.toLowerCase().trim();
+    return _notes.where((n) => n.isCharacterNote && n.targetKey.toLowerCase() == target).toList();
+  }
+
+  List<PlayerNote> getNotesForTarget(String targetKey) {
+    final target = targetKey.toLowerCase().trim();
+    if (target.isEmpty) return const [];
     return _notes.where((n) => n.targetKey.toLowerCase() == target).toList();
+  }
+
+  List<PlayerNote> getNotesMatching({
+    String? shortId,
+    String? fighterId,
+    String? characterId,
+  }) {
+    final sId = shortId?.toLowerCase().trim() ?? '';
+    final fId = fighterId?.toLowerCase().trim() ?? '';
+    final cId = characterId?.toLowerCase().trim() ?? '';
+    return _notes.where((n) {
+      final key = n.targetKey.toLowerCase().trim();
+      if (sId.isNotEmpty && key == sId) return true;
+      if (fId.isNotEmpty && key == fId) return true;
+      if (cId.isNotEmpty && key == cId) return true;
+      return false;
+    }).toList();
   }
 
   Future<void> loadNotes() async {
@@ -22,22 +47,26 @@ class NotesService extends ChangeNotifier {
 
     _notes = await _db.getAllNotes();
 
-    // Clean up any legacy dummy notes
-    final legacyNote = _notes.where((n) => n.id == 'note_punk').toList();
-    if (legacyNote.isNotEmpty) {
-      await _db.deleteNote('note_punk');
-      _notes.removeWhere((n) => n.id == 'note_punk');
+    // Clean up any legacy dummy / fictional notes
+    for (final obsoleteId in const ['note_punk', 'note_arjun']) {
+      if (_notes.any((n) => n.id == obsoleteId)) {
+        await _db.deleteNote(obsoleteId);
+        _notes.removeWhere((n) => n.id == obsoleteId);
+      }
     }
 
-    // Seed comprehensive master notes if empty or incomplete
-    if (_notes.length < 5) {
-      final sampleNotes = _generateMasterStrategyNotes();
-      for (final n in sampleNotes) {
-        if (!_notes.any((existing) => existing.id == n.id)) {
+    // One-time initial seed only; deleted notes stay deleted
+    final prefs = await SharedPreferences.getInstance();
+    final alreadySeeded = prefs.getBool(_seededPrefKey) ?? false;
+    if (!alreadySeeded) {
+      if (_notes.isEmpty) {
+        final sampleNotes = _generateMasterStrategyNotes();
+        for (final n in sampleNotes) {
           await _db.saveNote(n);
         }
+        _notes = await _db.getAllNotes();
       }
-      _notes = await _db.getAllNotes();
+      await prefs.setBool(_seededPrefKey, true);
     }
 
     _isLoading = false;
@@ -59,15 +88,6 @@ class NotesService extends ChangeNotifier {
   static List<PlayerNote> _generateMasterStrategyNotes() {
     final now = DateTime.now();
     return [
-      PlayerNote(
-        id: 'note_arjun',
-        targetKey: 'arjun',
-        isCharacterNote: true,
-        title: '阿俊 (Arjun) 灰血压制与对策复盘',
-        content: '1. 【立回防范】阿俊 5MK 与 6HP 手长判定极强，但收招硬直较大，可多尝试绿冲下中脚下盘插动。\n2. 【规避指令投】阿俊拥有 5F 极速指令投（阴森审讯），近身压制被其贴身时需提防打拆投，果断跳跃或后撤步确反。\n3. 【破防防壁】注意其 214P 不屈防壁架势，切忌无脑出高硬直单发攻击被其 Moral Breakdown 借力反击。\n4. 【血量优势】阿俊拥有 10500 高额体魄，需打出稳健的差合与连段收割。',
-        tags: ['防指令投', '破防壁', '立回插动', '灰血压制'],
-        updatedAt: now,
-      ),
       PlayerNote(
         id: 'note_akuma',
         targetKey: 'akuma',

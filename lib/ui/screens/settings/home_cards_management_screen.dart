@@ -105,7 +105,7 @@ class _HomeCardsManagementScreenState extends State<HomeCardsManagementScreen> {
   Widget build(BuildContext context) {
     final colors = context.themeColors;
     return Scaffold(
-      backgroundColor: colors.bgPrimary,
+      backgroundColor: colors.isClaudeWarm ? Colors.transparent : colors.bgPrimary,
       appBar: AppBar(
         title: Text(
           '首页卡片管理',
@@ -115,7 +115,7 @@ class _HomeCardsManagementScreenState extends State<HomeCardsManagementScreen> {
             fontFamily: colors.titleFontFamily,
           ),
         ),
-        backgroundColor: colors.bgCardSolid,
+        backgroundColor: colors.isClaudeWarm ? Colors.transparent : colors.bgCardSolid,
         iconTheme: IconThemeData(color: colors.textPrimary),
         elevation: 0,
         actions: [
@@ -169,65 +169,74 @@ class _HomeCardsManagementScreenState extends State<HomeCardsManagementScreen> {
                                 : colors.borderSubtle,
                           ),
                         ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          title: Row(
-                            children: [
-                              Text(
-                                title,
-                                style: TextStyle(
-                                  color: colors.textPrimary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  fontFamily: colors.titleFontFamily,
-                                ),
-                              ),
-                              if (isHero) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: colors.accentPrimary.withOpacity(0.15),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          borderRadius: BorderRadius.circular(10),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            title: Row(
+                              children: [
+                                Flexible(
                                   child: Text(
-                                    '不可隐藏',
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: colors.accentPrimary,
-                                      fontSize: 10,
+                                      color: colors.textPrimary,
                                       fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      fontFamily: colors.titleFontFamily,
                                     ),
                                   ),
                                 ),
+                                if (isHero) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: colors.accentPrimary.withOpacity(0.15),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      '不可隐藏',
+                                      style: TextStyle(
+                                        color: colors.accentPrimary,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                          subtitle: Text(
-                            isHero ? '核心项不可隐藏（展示玩家基础信息）' : desc,
-                            style: TextStyle(
-                              color: colors.textSecondary,
-                              fontSize: 11,
                             ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Switch(
-                                value: isHero ? true : item.isVisible,
-                                activeColor: colors.accentPrimary,
-                                onChanged: isHero
-                                    ? null
-                                    : (val) => _toggleVisibility(index, val),
+                            subtitle: Text(
+                              isHero ? '核心项不可隐藏（展示玩家基础信息）' : desc,
+                              style: TextStyle(
+                                color: colors.textSecondary,
+                                fontSize: 11,
                               ),
-                              const SizedBox(width: 4),
-                              ReorderableDragStartListener(
-                                index: index,
-                                child: Icon(
-                                  Icons.drag_handle,
-                                  color: colors.textSecondary,
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Switch(
+                                  value: isHero ? true : item.isVisible,
+                                  activeColor: colors.accentPrimary,
+                                  onChanged: isHero
+                                      ? null
+                                      : (val) => _toggleVisibility(index, val),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 4),
+                                ReorderableDragStartListener(
+                                  index: index,
+                                  child: Icon(
+                                    Icons.drag_handle,
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       );

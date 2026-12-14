@@ -1,8 +1,8 @@
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:sf6_tracker/models/battle_record.dart';
 import 'package:sf6_tracker/models/player_note.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/network/capcom_sync_engine.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
@@ -12,7 +12,6 @@ import 'package:sf6_tracker/services/stats_service.dart';
 import 'package:sf6_tracker/services/social_service.dart';
 import 'package:sf6_tracker/ui/widgets/character_avatar.dart';
 import 'package:sf6_tracker/ui/widgets/battle_card_item.dart';
-import 'package:sf6_tracker/ui/widgets/share_battle_card.dart';
 import 'package:sf6_tracker/ui/widgets/share_battle_dialog.dart';
 
 class BattleLogScreen extends StatefulWidget {
@@ -41,6 +40,39 @@ class _BattleLogScreenState extends State<BattleLogScreen> {
   bool _isCharGridExpanded = false;
   String _charSortMode = 'matches'; // 'matches' or 'default'
   bool _isSyncing = false;
+  String _lastIdentityKey = '';
+
+  String _computeIdentityKey() {
+    final acc = widget.authService.activeAccount;
+    final plat = widget.authService.activePlatform;
+    return '${acc?.id ?? ''}|${plat?.platformType.code ?? ''}|${plat?.shortId ?? ''}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastIdentityKey = _computeIdentityKey();
+    widget.authService.addListener(_onAuthChanged);
+  }
+
+  void _onAuthChanged() {
+    final newKey = _computeIdentityKey();
+    if (newKey != _lastIdentityKey) {
+      _lastIdentityKey = newKey;
+      if (mounted) {
+        setState(() {
+          _selectedFilter = null;
+          _selectedCharacterId = 'all';
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.authService.removeListener(_onAuthChanged);
+    super.dispose();
+  }
 
   Future<void> _performOnlineSync() async {
     if (_isSyncing || widget.battleLogService.isBackgroundSyncing) return;
@@ -133,6 +165,11 @@ class _BattleLogScreenState extends State<BattleLogScreen> {
             iconTheme: IconThemeData(color: colors.textPrimary),
             actions: [
               IconButton(
+                icon: Icon(Icons.menu_book_outlined, color: colors.accentSecondary),
+                onPressed: () => _showMatchupNotesSheet(context),
+                tooltip: '对战笔记管理',
+              ),
+              IconButton(
                 icon: _isSyncing || widget.battleLogService.isBackgroundSyncing
                     ? SizedBox(
                         width: 18,
@@ -179,10 +216,15 @@ class _BattleLogScreenState extends State<BattleLogScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      '已归档 ${filteredRecords.length} 局对战',
-                      style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        '已归档 ${filteredRecords.length} 局对战',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '胜率: ${_calculateWinRate(filteredRecords)}%',
                       style: TextStyle(color: colors.accentTertiary, fontSize: 12, fontWeight: FontWeight.bold),
@@ -213,6 +255,7 @@ class _BattleLogScreenState extends State<BattleLogScreen> {
                                 return BattleCardItem(
                                   record: record,
                                   authService: widget.authService,
+                                  notesService: widget.notesService,
                                   onShare: () => _showShareDialog(context, record),
                                   onAddNote: () => _showAddNoteDialog(context, record),
                                 );
@@ -438,80 +481,527 @@ class _BattleLogScreenState extends State<BattleLogScreen> {
   }
 
   void _showAddNoteDialog(BuildContext context, BattleRecord record) {
-    final colors = context.themeColors;
-    final titleController = TextEditingController(text: '对战对策心得');
-    final contentController = TextEditingController();
-
+    final targetKey = record.opponentShortId.trim().isNotEmpty
+        ? record.opponentShortId.trim()
+        : (record.opponentFighterId.trim().isNotEmpty
+            ? record.opponentFighterId.trim()
+            : record.opponentCharacterId);
     showDialog(
       context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: colors.bgCardSolid,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(
-            '添加对策心得笔记',
-            style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                style: TextStyle(color: colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '笔记标题',
-                  labelStyle: TextStyle(color: colors.textSecondary),
+      builder: (_) => _NoteEditorDialog(
+        notesService: widget.notesService,
+        initialTargetKey: targetKey,
+        initialIsCharacterNote: false,
+        initialTitle: '对阵 ${Sf6Characters.getById(record.opponentCharacterId).nameZh} 对策心得',
+        initialTags: const ['实战记录'],
+        onSavedMessage: '对策心得已保存',
+      ),
+    );
+  }
+
+  void _showMatchupNotesSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MatchupNotesSheet(notesService: widget.notesService),
+    );
+  }
+}
+
+class _NoteEditorDialog extends StatefulWidget {
+  final NotesService notesService;
+  final PlayerNote? existingNote;
+  final String initialTargetKey;
+  final bool initialIsCharacterNote;
+  final String initialTitle;
+  final List<String> initialTags;
+  final String onSavedMessage;
+
+  const _NoteEditorDialog({
+    required this.notesService,
+    this.existingNote,
+    required this.initialTargetKey,
+    this.initialIsCharacterNote = true,
+    required this.initialTitle,
+    this.initialTags = const [],
+    this.onSavedMessage = '对策心得已保存',
+  });
+
+  @override
+  State<_NoteEditorDialog> createState() => _NoteEditorDialogState();
+}
+
+class _NoteEditorDialogState extends State<_NoteEditorDialog> {
+  late final TextEditingController _targetController;
+  late final TextEditingController _titleController;
+  late final TextEditingController _contentController;
+  late final TextEditingController _tagsController;
+  late bool _isCharacterNote;
+
+  @override
+  void initState() {
+    super.initState();
+    final note = widget.existingNote;
+    _isCharacterNote = note?.isCharacterNote ?? widget.initialIsCharacterNote;
+    _targetController = TextEditingController(
+      text: note?.targetKey ?? widget.initialTargetKey,
+    );
+    _titleController = TextEditingController(
+      text: note?.title ?? widget.initialTitle,
+    );
+    _contentController = TextEditingController(
+      text: note?.content ?? '',
+    );
+    _tagsController = TextEditingController(
+      text: (note?.tags ?? widget.initialTags).join(', '),
+    );
+  }
+
+  @override
+  void dispose() {
+    _targetController.dispose();
+    _titleController.dispose();
+    _contentController.dispose();
+    _tagsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final onAccent = colors.isClaudeWarm ? Colors.white : Colors.black;
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        widget.existingNote != null ? '编辑对策心得笔记' : '添加对策心得笔记',
+        style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('角色对策'),
+                  selected: _isCharacterNote,
+                  onSelected: (_) => setState(() => _isCharacterNote = true),
+                  selectedColor: colors.accentPrimary.withOpacity(0.2),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: _isCharacterNote ? colors.accentPrimary : colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: contentController,
-                maxLines: 4,
-                style: TextStyle(color: colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '心得对策内容',
-                  labelStyle: TextStyle(color: colors.textSecondary),
-                  hintText: '如：该对手起身喜欢凹升龙，注意诱导防守确反...',
-                  hintStyle: TextStyle(color: colors.textTertiary),
+                ChoiceChip(
+                  label: const Text('对手笔记'),
+                  selected: !_isCharacterNote,
+                  onSelected: (_) => setState(() => _isCharacterNote = false),
+                  selectedColor: colors.accentSecondary.withOpacity(0.2),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: !_isCharacterNote ? colors.accentSecondary : colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+              ],
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: colors.accentPrimary,
-                foregroundColor: Colors.white,
+            const SizedBox(height: 10),
+            TextField(
+              controller: _targetController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: _isCharacterNote ? '目标角色 (如 ryu / ken)' : '对手 ID / Short ID',
+                labelStyle: TextStyle(color: colors.textSecondary),
               ),
-              onPressed: () async {
-                if (titleController.text.isNotEmpty) {
-                  final note = PlayerNote(
-                    id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    targetKey: record.opponentFighterId.isNotEmpty ? record.opponentFighterId : record.opponentCharacterId,
-                    isCharacterNote: false,
-                    title: titleController.text,
-                    content: contentController.text,
-                    tags: ['实战记录'],
-                    updatedAt: DateTime.now(),
-                  );
-                  await widget.notesService.addOrUpdateNote(note);
-                  if (context.mounted) {
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('对策心得已保存至工具箱！')),
-                    );
-                  }
-                }
-              },
-              child: const Text('保存', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _titleController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '笔记标题',
+                labelStyle: TextStyle(color: colors.textSecondary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _contentController,
+              maxLines: 4,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '心得对策内容',
+                labelStyle: TextStyle(color: colors.textSecondary),
+                hintText: '如：该对手起身喜欢凹升龙，注意诱导防守确反...',
+                hintStyle: TextStyle(color: colors.textTertiary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _tagsController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 12),
+              decoration: InputDecoration(
+                labelText: '标签 (逗号分隔)',
+                labelStyle: TextStyle(color: colors.textSecondary),
+              ),
             ),
           ],
-        );
-      },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: onAccent,
+          ),
+          onPressed: () async {
+            final title = _titleController.text.trim();
+            if (title.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('请填写笔记标题')),
+              );
+              return;
+            }
+            final target = _targetController.text.trim().isNotEmpty
+                ? _targetController.text.trim()
+                : 'general';
+            final tags = _tagsController.text
+                .split(RegExp(r'[,，]'))
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toList();
+
+            final note = PlayerNote(
+              id: widget.existingNote?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+              targetKey: target,
+              isCharacterNote: _isCharacterNote,
+              title: title,
+              content: _contentController.text.trim(),
+              tags: tags.isNotEmpty ? tags : ['实战记录'],
+              updatedAt: DateTime.now(),
+            );
+            await widget.notesService.addOrUpdateNote(note);
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(widget.onSavedMessage), backgroundColor: colors.winGreen),
+            );
+          },
+          child: const Text('保存', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
+  }
+}
+
+class _MatchupNotesSheet extends StatefulWidget {
+  final NotesService notesService;
+
+  const _MatchupNotesSheet({required this.notesService});
+
+  @override
+  State<_MatchupNotesSheet> createState() => _MatchupNotesSheetState();
+}
+
+class _MatchupNotesSheetState extends State<_MatchupNotesSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  String _categoryFilter = 'all'; // 'all', 'character', 'player'
+
+  @override
+  void initState() {
+    super.initState();
+    widget.notesService.loadNotes();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final onAccent = colors.isClaudeWarm ? Colors.white : Colors.black;
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.85,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      decoration: BoxDecoration(
+        color: colors.bgCardSolid,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border.all(color: colors.borderSubtle),
+      ),
+      child: ListenableBuilder(
+        listenable: widget.notesService,
+        builder: (context, _) {
+          final allNotes = widget.notesService.notes;
+          final filtered = allNotes.where((n) {
+            if (_categoryFilter == 'character' && !n.isCharacterNote) return false;
+            if (_categoryFilter == 'player' && n.isCharacterNote) return false;
+            if (_searchQuery.isNotEmpty) {
+              final q = _searchQuery.toLowerCase();
+              final hit = n.title.toLowerCase().contains(q) ||
+                  n.content.toLowerCase().contains(q) ||
+                  n.targetKey.toLowerCase().contains(q) ||
+                  n.tags.any((t) => t.toLowerCase().contains(q));
+              if (!hit) return false;
+            }
+            return true;
+          }).toList();
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.menu_book_outlined, color: colors.accentPrimary, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '对战笔记管理 (${filtered.length})',
+                      style: colors.titleStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: colors.accentPrimary,
+                      foregroundColor: onAccent,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('新建', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (_) => _NoteEditorDialog(
+                          notesService: widget.notesService,
+                          initialTargetKey: 'ryu',
+                          initialIsCharacterNote: true,
+                          initialTitle: '',
+                          initialTags: const ['对策心得'],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: Icon(Icons.close, color: colors.textSecondary),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _searchController,
+                style: TextStyle(color: colors.textPrimary, fontSize: 13),
+                onChanged: (v) => setState(() => _searchQuery = v.trim()),
+                decoration: InputDecoration(
+                  hintText: '搜索角色、对手或笔记关键字...',
+                  prefixIcon: Icon(Icons.search, size: 18, color: colors.accentPrimary),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(Icons.clear, size: 16, color: colors.textSecondary),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _buildFilterChip('全部', 'all', colors),
+                  _buildFilterChip('角色对策', 'character', colors),
+                  _buildFilterChip('对手笔记', 'player', colors),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: widget.notesService.isLoading
+                    ? Center(child: CircularProgressIndicator(color: colors.accentPrimary))
+                    : filtered.isEmpty
+                        ? Center(
+                            child: Text(
+                              '暂无符合条件的对策笔记，点击右上角“新建”开始记录',
+                              style: TextStyle(color: colors.textTertiary, fontSize: 12),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemBuilder: (context, idx) {
+                              final note = filtered[idx];
+                              final charObj = note.isCharacterNote
+                                  ? Sf6Characters.getById(note.targetKey)
+                                  : null;
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: colors.bgSecondary,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: colors.borderSubtle),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        if (charObj != null && charObj.id != 'unknown') ...[
+                                          CharacterAvatar(characterId: charObj.id, size: 28, showBorder: false),
+                                          const SizedBox(width: 8),
+                                        ] else ...[
+                                          Icon(
+                                            note.isCharacterNote ? Icons.sports_martial_arts : Icons.person_outline,
+                                            color: colors.accentSecondary,
+                                            size: 20,
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                note.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: colors.textPrimary,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 13.5,
+                                                ),
+                                              ),
+                                              Text(
+                                                '${note.isCharacterNote ? "角色" : "对手"}: ${note.targetKey}  •  ${DateFormat('MM-dd HH:mm').format(note.updatedAt)}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(color: colors.textTertiary, fontSize: 10.5),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          icon: Icon(Icons.edit_outlined, size: 18, color: colors.accentPrimary),
+                                          tooltip: '编辑笔记',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            showDialog(
+                                              context: context,
+                                              builder: (_) => _NoteEditorDialog(
+                                                notesService: widget.notesService,
+                                                existingNote: note,
+                                                initialTargetKey: note.targetKey,
+                                                initialIsCharacterNote: note.isCharacterNote,
+                                                initialTitle: note.title,
+                                                initialTags: note.tags,
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        IconButton(
+                                          icon: Icon(Icons.delete_outline, size: 18, color: colors.loseRed),
+                                          tooltip: '删除笔记',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () async {
+                                            final confirmed = await showDialog<bool>(
+                                              context: context,
+                                              builder: (dCtx) => AlertDialog(
+                                                backgroundColor: colors.bgCardSolid,
+                                                title: Text('删除笔记', style: TextStyle(color: colors.textPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
+                                                content: Text('确定删除「${note.title}」吗？', style: TextStyle(color: colors.textSecondary, fontSize: 13)),
+                                                actions: [
+                                                  TextButton(
+                                                    onPressed: () => Navigator.pop(dCtx, false),
+                                                    child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+                                                  ),
+                                                  ElevatedButton(
+                                                    style: ElevatedButton.styleFrom(backgroundColor: colors.loseRed, foregroundColor: Colors.white),
+                                                    onPressed: () => Navigator.pop(dCtx, true),
+                                                    child: const Text('删除'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                            if (confirmed == true) {
+                                              await widget.notesService.deleteNote(note.id);
+                                            }
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                    if (note.content.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        note.content,
+                                        style: TextStyle(color: colors.textSecondary, fontSize: 12, height: 1.4),
+                                      ),
+                                    ],
+                                    if (note.tags.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: note.tags.map((t) {
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: colors.accentPrimary.withOpacity(0.12),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              '#$t',
+                                              style: TextStyle(color: colors.accentPrimary, fontSize: 10, fontWeight: FontWeight.bold),
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFilterChip(String label, String value, AppThemeColors colors) {
+    final isSelected = _categoryFilter == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: (_) => setState(() => _categoryFilter = value),
+      selectedColor: colors.accentPrimary.withOpacity(0.2),
+      backgroundColor: colors.bgSecondary,
+      side: BorderSide(color: isSelected ? colors.accentPrimary : colors.borderSubtle),
+      labelStyle: TextStyle(
+        color: isSelected ? colors.accentPrimary : colors.textSecondary,
+        fontSize: 11.5,
+        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+      ),
     );
   }
 }

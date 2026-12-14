@@ -15,6 +15,21 @@ class StatsService extends ChangeNotifier {
   BattleType? _selectedBattleType;
   bool _useOfficialStats = true;
   bool _isLoading = false;
+  String? _loadedScopeKey;
+
+  void clear() {
+    _matchupStats = [];
+    _officialMatchupStats = [];
+    _localMatchupStats = [];
+    _ratingHistory = [];
+    _myCharacterCounts = {};
+    _selectedMyCharacterId = 'all';
+    _selectedBattleType = null;
+    _useOfficialStats = true;
+    _loadedScopeKey = null;
+    _isLoading = false;
+    notifyListeners();
+  }
 
   List<MatchupStat> get matchupStats => _matchupStats;
   List<MatchupStat> get officialMatchupStats => _officialMatchupStats;
@@ -48,14 +63,32 @@ class StatsService extends ChangeNotifier {
     required String platform,
     String? myCharacterId,
     BattleType? battleType,
+    bool updateBattleType = false,
   }) async {
+    if (shortId.trim().isEmpty) {
+      clear();
+      return;
+    }
+
     _isLoading = true;
     notifyListeners();
 
-    if (myCharacterId != null) {
-      _selectedMyCharacterId = myCharacterId;
+    final scopeKey = '${shortId.trim()}_${platform.trim()}';
+    if (scopeKey != _loadedScopeKey) {
+      _selectedMyCharacterId = myCharacterId ?? 'all';
+      _selectedBattleType = battleType;
+      if (_loadedScopeKey != null) {
+        _useOfficialStats = battleType == null;
+      }
+      _loadedScopeKey = scopeKey;
+    } else {
+      if (myCharacterId != null) {
+        _selectedMyCharacterId = myCharacterId;
+      }
+      if (updateBattleType || battleType != null) {
+        _selectedBattleType = battleType;
+      }
     }
-    _selectedBattleType = battleType;
 
     _myCharacterCounts = await _db.getMyCharacterMatchCounts(
       shortId: shortId,
@@ -98,7 +131,13 @@ class StatsService extends ChangeNotifier {
     if (_useOfficialStats) {
       _selectedBattleType = null;
     }
-    await loadStats(shortId: shortId, platform: platform, myCharacterId: _selectedMyCharacterId, battleType: _selectedBattleType);
+    await loadStats(
+      shortId: shortId,
+      platform: platform,
+      myCharacterId: _selectedMyCharacterId,
+      battleType: _selectedBattleType,
+      updateBattleType: _useOfficialStats,
+    );
   }
 
   Future<void> selectMyCharacter(String charId, {required String shortId, required String platform}) async {
@@ -111,6 +150,12 @@ class StatsService extends ChangeNotifier {
     if (type != null) {
       _useOfficialStats = false;
     }
-    await loadStats(shortId: shortId, platform: platform, myCharacterId: _selectedMyCharacterId, battleType: type);
+    await loadStats(
+      shortId: shortId,
+      platform: platform,
+      myCharacterId: _selectedMyCharacterId,
+      battleType: type,
+      updateBattleType: true,
+    );
   }
 }

@@ -62,9 +62,7 @@ class _RankedScoreChartCardState extends State<RankedScoreChartCard> {
           }
         }
 
-        if (_selectedCharacterId == null) {
-          _selectedCharacterId = mainChar ?? (availableCharIds.isNotEmpty ? availableCharIds.first : 'ryu');
-        }
+        _selectedCharacterId ??= mainChar ?? (availableCharIds.isNotEmpty ? availableCharIds.first : 'ryu');
 
         final allCharIdsList = List<String>.from(availableCharIds);
         if (_selectedCharacterId != null && !allCharIdsList.contains(_selectedCharacterId)) {
@@ -101,19 +99,26 @@ class _RankedScoreChartCardState extends State<RankedScoreChartCard> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Icon(Icons.show_chart, color: colors.accentPrimary, size: 18),
-                        const SizedBox(width: 8),
-                        Text(
-                          '排位分数走势',
-                          style: colors.titleStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Icon(Icons.show_chart, color: colors.accentPrimary, size: 18),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '排位分数走势',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: colors.titleStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     _buildHorizonSelector(colors),
                   ],
                 ),
@@ -344,42 +349,49 @@ class _RankedScoreChartCardState extends State<RankedScoreChartCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Extrema Indicators
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: isMaster ? colors.rankMaster.withOpacity(0.15) : colors.accentPrimary.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(
-                  color: isMaster ? colors.rankMaster.withOpacity(0.4) : colors.accentPrimary.withOpacity(0.4),
-                  width: 0.8,
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isMaster ? colors.rankMaster.withOpacity(0.15) : colors.accentPrimary.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: isMaster ? colors.rankMaster.withOpacity(0.4) : colors.accentPrimary.withOpacity(0.4),
+                    width: 0.8,
+                  ),
+                ),
+                child: Text(
+                  isMaster ? '大师排位 (Master League)' : '积分天梯 (LP League)',
+                  style: TextStyle(
+                    color: isMaster ? colors.rankMaster : colors.accentPrimary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              child: Text(
-                isMaster ? '大师排位 (Master League)' : '积分天梯 (LP League)',
-                style: TextStyle(
-                  color: isMaster ? colors.rankMaster : colors.accentPrimary,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    'MAX: ${maxScore.toInt()} $unit',
+                    style: TextStyle(color: colors.accentTertiary, fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    'MIN: ${minScore.toInt()} $unit',
+                    style: TextStyle(color: colors.accentError, fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                ],
               ),
-            ),
-            Row(
-              children: [
-                Text(
-                  'MAX: ${maxScore.toInt()} $unit',
-                  style: TextStyle(color: colors.accentTertiary, fontSize: 10, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'MIN: ${minScore.toInt()} $unit',
-                  style: TextStyle(color: colors.accentError, fontSize: 10, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 12),
 
@@ -445,7 +457,11 @@ class _RankedScoreChartCardState extends State<RankedScoreChartCard> {
                         axisSide: meta.axisSide,
                         child: Text(
                           '$valInt',
-                          style: TextStyle(color: rank.color, fontSize: 9, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            color: colors.isClaudeWarm ? _getChartRankColor(rank) : rank.color,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       );
                     },

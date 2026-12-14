@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/storage/database_helper.dart';
+import 'package:sf6_tracker/core/storage/secure_storage.dart';
 import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/app_settings.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
@@ -29,6 +30,7 @@ class SettingsScreen extends StatelessWidget {
   final SocialService? socialService;
   final AppSettings settings;
   final Function(AppSettings) onUpdateSettings;
+  final VoidCallback? onHomeCardsChanged;
 
   const SettingsScreen({
     super.key,
@@ -38,6 +40,7 @@ class SettingsScreen extends StatelessWidget {
     this.socialService,
     required this.settings,
     required this.onUpdateSettings,
+    this.onHomeCardsChanged,
   });
 
   @override
@@ -46,7 +49,6 @@ class SettingsScreen extends StatelessWidget {
       listenable: authService,
       builder: (context, _) {
         final activeAccount = authService.activeAccount;
-        final activePlatform = authService.activePlatform;
 
         final colors = context.themeColors;
 
@@ -72,36 +74,46 @@ class SettingsScreen extends StatelessWidget {
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: colors.cardDecoration(borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.manage_accounts, color: colors.accentPrimary, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            '已保存的账号 (${authService.accounts.length})',
-                            style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Icon(Icons.manage_accounts, color: colors.accentPrimary, size: 18),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  '已保存的账号 (${authService.accounts.length})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      TextButton.icon(
-                        icon: const Icon(Icons.add, size: 14),
-                        label: Text('添加账号', style: TextStyle(fontSize: 12)),
-                        style: TextButton.styleFrom(
-                          foregroundColor: colors.accentPrimary,
-                          visualDensity: VisualDensity.compact,
                         ),
-                        onPressed: () => _showAddAccountMenu(context),
-                      ),
-                    ],
+                        TextButton.icon(
+                          icon: const Icon(Icons.add, size: 14),
+                          label: Text('添加账号', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            foregroundColor: colors.accentPrimary,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => _showAddAccountMenu(context),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 if (authService.accounts.isEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.all(16),
@@ -113,12 +125,18 @@ class SettingsScreen extends StatelessWidget {
                           ElevatedButton.icon(
                             icon: const Icon(Icons.language, size: 16),
                             label: Text('前往网页登录官方账号'),
-                            style: ElevatedButton.styleFrom(backgroundColor: colors.accentPrimary, foregroundColor: Colors.white),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: colors.accentPrimary,
+                              foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                            ),
                             onPressed: () {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) => LoginWebViewScreen(authService: authService),
+                                  builder: (_) => LoginWebViewScreen(
+                                    authService: authService,
+                                    battleLogService: battleLogService,
+                                  ),
                                 ),
                               );
                             },
@@ -187,7 +205,11 @@ class SettingsScreen extends StatelessWidget {
                                           ),
                                           child: Text(
                                             '使用中',
-                                            style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.bold),
+                                            style: TextStyle(
+                                              color: colors.isClaudeWarm ? Colors.white : Colors.black,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                     ],
@@ -211,31 +233,6 @@ class SettingsScreen extends StatelessWidget {
                                 ),
                                 onPressed: () async {
                                   await authService.switchAccount(acc.id);
-                                  final plat = authService.activePlatform;
-                                  if (plat != null && battleLogService != null) {
-                                    await battleLogService!.loadRecords(
-                                      shortId: plat.shortId,
-                                      platform: plat.platformType.code,
-                                      fighterId: plat.fighterId,
-                                      lp: plat.currentLp,
-                                      mr: plat.currentMr,
-                                      mainCharId: plat.mainCharId,
-                                      clubName: plat.clubName,
-                                      characterUsages: plat.characterUsages,
-                                    );
-                                    if (statsService != null) {
-                                      await statsService!.loadStats(
-                                        shortId: plat.shortId,
-                                        platform: plat.platformType.code,
-                                      );
-                                    }
-                                    if (socialService != null) {
-                                      await socialService!.loadSocialData(
-                                        clubName: plat.clubName,
-                                        shortId: plat.shortId,
-                                      );
-                                    }
-                                  }
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(content: Text('已切换至账号: $fighterName ($shortId)')),
@@ -290,8 +287,8 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => _showEditProfileDialog(context),
                 ),
 
-                // Platform Switcher Chips (Steam, NS2, PSN, Xbox)
-                if (activeAccount != null && activeAccount.linkedPlatforms.isNotEmpty) ...[
+                // Platform Switcher Chips (Steam, NS2, PSN, Xbox) + Multi-platform Binding
+                if (activeAccount != null) ...[
                   const Divider(height: 1),
                   Padding(
                     padding: const EdgeInsets.all(12),
@@ -306,49 +303,96 @@ class SettingsScreen extends StatelessWidget {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
-                          children: List.generate(activeAccount.linkedPlatforms.length, (index) {
-                            final plat = activeAccount.linkedPlatforms[index];
-                            final isSelected = activeAccount.activePlatformIndex == index;
-                            return ChoiceChip(
-                              label: Text(plat.platformType.displayName),
-                              selected: isSelected,
-                              onSelected: (_) async {
-                                await authService.switchPlatform(index);
-                                final curPlat = authService.activePlatform;
-                                if (curPlat != null && battleLogService != null) {
-                                  await battleLogService!.loadRecords(
-                                    shortId: curPlat.shortId,
-                                    platform: curPlat.platformType.code,
-                                    fighterId: curPlat.fighterId,
-                                    lp: curPlat.currentLp,
-                                    mr: curPlat.currentMr,
-                                    mainCharId: curPlat.mainCharId,
-                                    clubName: curPlat.clubName,
-                                    characterUsages: curPlat.characterUsages,
-                                  );
-                                  if (statsService != null) {
-                                    await statsService!.loadStats(
-                                      shortId: curPlat.shortId,
-                                      platform: curPlat.platformType.code,
-                                    );
-                                  }
-                                }
-                              },
-                              selectedColor: colors.accentPrimary.withOpacity(0.25),
-                              backgroundColor: colors.bgSecondary,
-                              labelStyle: TextStyle(
-                                color: isSelected ? colors.accentPrimary : colors.textSecondary,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                fontSize: 12,
+                          children: [
+                            ...List.generate(activeAccount.linkedPlatforms.length, (index) {
+                              final plat = activeAccount.linkedPlatforms[index];
+                              final isSelected = activeAccount.activePlatformIndex == index;
+                              return ChoiceChip(
+                                label: Text(plat.platformType.displayName),
+                                selected: isSelected,
+                                onSelected: (_) async {
+                                  await authService.switchPlatform(index);
+                                },
+                                selectedColor: colors.accentPrimary.withOpacity(0.25),
+                                backgroundColor: colors.bgSecondary,
+                                labelStyle: TextStyle(
+                                  color: isSelected ? colors.accentPrimary : colors.textSecondary,
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                  fontSize: 12,
+                                ),
+                              );
+                            }),
+                            ActionChip(
+                              avatar: Icon(Icons.add_link, size: 15, color: colors.accentPrimary),
+                              label: Text(
+                                '+ 绑定/关联其他平台档案',
+                                style: TextStyle(
+                                  color: colors.accentPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
                               ),
-                            );
-                          }),
+                              backgroundColor: colors.accentPrimary.withOpacity(0.10),
+                              side: BorderSide(color: colors.accentPrimary.withOpacity(0.45)),
+                              onPressed: () => _showBindPlatformDialog(context, activeAccount),
+                            ),
+                          ],
                         ),
+                        if (activeAccount.activePlatform != null) ...[
+                          const SizedBox(height: 8),
+                          Builder(
+                            builder: (ctx) {
+                              final activePlat = activeAccount.activePlatform!;
+                              final hasPlatCookie = activePlat.cookieSession.trim().isNotEmpty;
+                              final hasAccountCookie = activeAccount.cookieSession.trim().isNotEmpty;
+                              final sessionLabel = hasPlatCookie
+                                  ? '独立平台会话已保存'
+                                  : (hasAccountCookie ? '复用主账号会话' : '仅 Short ID（未保存会话）');
+                              return Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Short ID: ${activePlat.shortId} • $sessionLabel',
+                                    style: TextStyle(color: colors.textTertiary, fontSize: 11),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      foregroundColor: colors.accentPrimary,
+                                    ),
+                                    icon: const Icon(Icons.login, size: 13),
+                                    label: const Text(
+                                      '网页登录更新该平台会话',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => LoginWebViewScreen(
+                                            authService: authService,
+                                            battleLogService: battleLogService,
+                                            initialPlatform: activePlat.platformType,
+                                            targetAccountId: activeAccount.id,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
                 ],
               ],
+            ),
             ),
           ),
 
@@ -359,9 +403,13 @@ class SettingsScreen extends StatelessWidget {
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: colors.cardDecoration(borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                   child: Row(
@@ -431,6 +479,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+            ),
           ),
 
           const SizedBox(height: 16),
@@ -440,33 +489,29 @@ class SettingsScreen extends StatelessWidget {
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: colors.cardDecoration(borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              children: [
-                SwitchListTile(
-                  title: Text('对战对策与心得笔记', style: TextStyle(color: colors.textPrimary, fontSize: 14)),
-                  subtitle: Text('支持为特定角色和对手记录实战对策', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-                  value: settings.showMatchupNotes,
-                  activeColor: colors.accentPrimary,
-                  onChanged: (val) {
-                    onUpdateSettings(settings.copyWith(showMatchupNotes: val));
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(Icons.dashboard_customize_outlined, color: colors.accentPrimary),
-                  title: Text('首页卡片管理', style: TextStyle(color: colors.textPrimary, fontSize: 14)),
-                  subtitle: Text('自定义首页卡片显示顺序与显隐状态', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-                  trailing: Icon(Icons.chevron_right, color: colors.textTertiary, size: 20),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const HomeCardsManagementScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ],
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(Icons.dashboard_customize_outlined, color: colors.accentPrimary),
+                    title: Text('首页卡片管理', style: TextStyle(color: colors.textPrimary, fontSize: 14)),
+                    subtitle: Text('自定义首页卡片显示顺序与显隐状态', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                    trailing: Icon(Icons.chevron_right, color: colors.textTertiary, size: 20),
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const HomeCardsManagementScreen(),
+                        ),
+                      );
+                      onHomeCardsChanged?.call();
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -477,8 +522,12 @@ class SettingsScreen extends StatelessWidget {
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: colors.cardDecoration(borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              children: [
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
                 ListTile(
                   leading: Icon(Icons.system_update_alt, color: colors.accentPrimary),
                   title: Text('检查新版本 (GitHub Releases)', style: TextStyle(color: colors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
@@ -519,13 +568,11 @@ class SettingsScreen extends StatelessWidget {
                 ListTile(
                   leading: Icon(Icons.delete_forever, color: colors.accentError),
                   title: Text('清空本地战绩缓存', style: TextStyle(color: colors.accentError, fontSize: 14)),
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已清空本地临时缓存。')),
-                    );
-                  },
+                  subtitle: Text('清理已缓存的本地对局记录与官方接口缓存（保留账号与笔记）', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+                  onTap: () => _showConfirmClearCacheDialog(context),
                 ),
               ],
+            ),
             ),
           ),
 
@@ -721,192 +768,96 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  void _showEditProfileDialog(BuildContext context) {
+  void _showConfirmClearCacheDialog(BuildContext context) {
     final colors = context.themeColors;
-    final activePlat = authService.activePlatform;
-    final nameController = TextEditingController(text: activePlat?.fighterId ?? 'SF6_Player');
-    final shortIdController = TextEditingController(text: activePlat?.shortId ?? '');
-    final lpController = TextEditingController(text: '${activePlat?.currentLp ?? 0}');
-    final mrController = TextEditingController(text: '${activePlat?.currentMr ?? 0}');
-    PlatformType selectedPlatform = activePlat?.platformType ?? PlatformType.steam;
-    String selectedMainCharId = activePlat?.mainCharId.isNotEmpty == true ? activePlat!.mainCharId : 'elena';
-
     showDialog(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: colors.bgCardSolid,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: colors.borderSubtle),
-              ),
-              title: Row(
-                children: [
-                  Icon(Icons.edit, color: colors.accentPrimary),
-                  const SizedBox(width: 8),
-                  Text('修改玩家资料与主用角色', style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        prefixIcon: Icon(Icons.person, size: 20, color: colors.accentPrimary),
-                      ),
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: colors.bgCardSolid,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.delete_forever, color: colors.accentError),
+            const SizedBox(width: 8),
+            Text('清空本地战绩缓存', style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Text(
+          '确认清空本地战绩与缓存数据吗？\n\n将会清理：\n• 本地对战记录 (battle_records)\n• 官方全生涯克制缓存 (official_rival_matchups)\n• 好友/战队/五维能力/时长/角色积分缓存及图片内存缓存\n\n将会保留：\n• 已登录账号与会话\n• 个人对战对策笔记 (player_notes)',
+          style: TextStyle(color: colors.textSecondary, fontSize: 12.5, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: colors.accentError,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              final dbCleared = await DatabaseHelper.instance.clearCachedBattleData();
+              final prefsCleared = await StorageService.instance.clearCachedApiPrefs();
+              PaintingBinding.instance.imageCache.clear();
+              PaintingBinding.instance.imageCache.clearLiveImages();
+
+              battleLogService?.clear();
+              statsService?.clear();
+              socialService?.clear();
+
+              final activePlat = authService.activePlatform;
+              if (activePlat != null) {
+                await battleLogService?.loadRecords(
+                  shortId: activePlat.shortId,
+                  platform: activePlat.platformType.code,
+                  fighterId: activePlat.fighterId,
+                  lp: activePlat.currentLp,
+                  mr: activePlat.currentMr,
+                  mainCharId: activePlat.mainCharId,
+                  clubName: activePlat.clubName,
+                  characterUsages: activePlat.characterUsages,
+                );
+                await statsService?.loadStats(
+                  shortId: activePlat.shortId,
+                  platform: activePlat.platformType.code,
+                );
+                await socialService?.loadSocialData(
+                  clubName: activePlat.clubName,
+                  shortId: activePlat.shortId,
+                  platform: activePlat.platformType.code,
+                );
+              }
+
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      '已清空 ${dbCleared.battleRecords} 条对战缓存、${dbCleared.rivalMatchups} 条克制表与 $prefsCleared 项本地缓存（账号与笔记已保留）',
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: shortIdController,
-                      decoration: InputDecoration(
-                        labelText: 'Short ID (个人主页 10 位识别码)',
-                        prefixIcon: Icon(Icons.tag, size: 20, color: colors.accentWarning),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text('选择主玩角色 (Main Character)：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: colors.bgSecondary,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: colors.borderSubtle),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: selectedMainCharId,
-                          isExpanded: true,
-                          dropdownColor: colors.bgCardSolid,
-                          items: Sf6Characters.all.map((c) {
-                            return DropdownMenuItem<String>(
-                              value: c.id,
-                              child: Row(
-                                children: [
-                                  CharacterAvatar(characterId: c.id, size: 26, showBorder: false),
-                                  const SizedBox(width: 8),
-                                  Text(c.nameZh, style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      '(${c.archetype})',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: colors.textTertiary, fontSize: 10),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setDialogState(() {
-                                selectedMainCharId = val;
-                                final usages = battleLogService?.userProfile?.characterUsages ?? [];
-                                final match = usages.where((u) => u.characterId.toLowerCase() == val.toLowerCase()).toList();
-                                if (match.isNotEmpty && (match.first.lp > 0 || match.first.mr > 0)) {
-                                  lpController.text = '${match.first.lp}';
-                                  mrController.text = '${match.first.mr}';
-                                }
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '当前 LP 积分'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '当前 MR 评分'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: colors.accentPrimary.withOpacity(0.25),
-                          backgroundColor: colors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? colors.accentPrimary : colors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: Text('取消', style: TextStyle(color: colors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: colors.accentPrimary,
-                    foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                    backgroundColor: colors.winGreen,
                   ),
-                  onPressed: () async {
-                    final newName = nameController.text.trim().isNotEmpty ? nameController.text.trim() : (activePlat?.fighterId ?? 'SF6_Player');
-                    final newSid = shortIdController.text.trim().isNotEmpty ? shortIdController.text.trim() : (activePlat?.shortId ?? '');
-                    final newLp = int.tryParse(lpController.text.trim()) ?? (activePlat?.currentLp ?? 0);
-                    final newMr = int.tryParse(mrController.text.trim()) ?? (activePlat?.currentMr ?? 0);
+                );
+              }
+            },
+            child: const Text('确认清空', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
 
-                    await authService.updateActiveProfile(
-                      fighterId: newName,
-                      shortId: newSid,
-                      platformType: selectedPlatform,
-                      lp: newLp,
-                      mr: newMr,
-                      mainCharId: selectedMainCharId,
-                    );
-
-                    if (dialogContext.mounted) Navigator.pop(dialogContext);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('已成功更新玩家档案：$newName (主用角色: ${Sf6Characters.getById(selectedMainCharId).nameZh})'),
-                          backgroundColor: colors.winGreen,
-                        ),
-                      );
-                    }
-                  },
-                  child: const Text('保存修改', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+  void _showEditProfileDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (_) => _SettingsEditProfileDialog(
+        authService: authService,
+        battleLogService: battleLogService,
+      ),
     );
   }
 
@@ -924,67 +875,79 @@ class SettingsScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: colors.borderSubtle, width: 1.5),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.person_add, color: colors.accentPrimary, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    '添加玩家账号',
-                    style: TextStyle(
-                      color: colors.textPrimary,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      fontFamily: colors.titleFontFamily,
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.person_add, color: colors.accentPrimary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '添加玩家账号',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          fontFamily: colors.titleFontFamily,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: colors.accentPrimary.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(Icons.language, color: colors.accentPrimary, size: 22),
+                  ],
                 ),
-                title: Text('通过网页登录官方卡普空账号', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text('支持多账号同时共存，登录后自动嗅探抓取 100 场战绩与官方全量数据', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => LoginWebViewScreen(authService: authService),
+                const SizedBox(height: 14),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: colors.accentPrimary.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                  );
-                },
-              ),
-              Divider(color: colors.borderSubtle),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: colors.accentWarning.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    child: Icon(Icons.language, color: colors.accentPrimary, size: 22),
                   ),
-                  child: Icon(Icons.tag, color: colors.accentWarning, size: 22),
+                  title: Text('通过网页登录官方卡普空账号', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: Text('支持多账号同时共存，登录后自动嗅探抓取 100 场战绩与官方全量数据', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LoginWebViewScreen(
+                          authService: authService,
+                          battleLogService: battleLogService,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                title: Text('通过 10 位 Short ID 快速绑定', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: Text('无需密码即可快速添加并绑定其他玩家或小号', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showQuickBindDialog(context);
-                },
-              ),
-            ],
+                Divider(color: colors.borderSubtle),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: colors.accentWarning.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.tag, color: colors.accentWarning, size: 22),
+                  ),
+                  title: Text('通过 10 位 Short ID 快速绑定', style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: Text('无需密码即可快速添加并绑定其他玩家或小号', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showQuickBindDialog(context);
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -1044,160 +1007,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _showQuickBindDialog(BuildContext context) {
-    final colors = context.themeColors;
-    final controller = TextEditingController(text: '');
-    final nameController = TextEditingController(text: '');
-    final lpController = TextEditingController(text: '0');
-    final mrController = TextEditingController(text: '0');
-    PlatformType selectedPlatform = PlatformType.steam;
-
     showDialog(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: colors.bgCardSolid,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: colors.borderSubtle),
-              ),
-              title: Row(
-                children: [
-                  Icon(Icons.person_add, color: colors.accentPrimary),
-                  const SizedBox(width: 8),
-                  Text('绑定玩家 Short ID / 链接', style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '输入 10 位 Short ID 或粘贴个人主页 URL：',
-                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: controller,
-                      decoration: const InputDecoration(
-                        labelText: 'Short ID 或个人主页网址',
-                        hintText: '例如 1234567890 或 https://.../profile/1234567890',
-                      ),
-                      onChanged: (val) {
-                        final reg = RegExp(r'/profile/(\\d+)');
-                        final match = reg.firstMatch(val);
-                        if (match != null) {
-                          controller.text = match.group(1)!;
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        hintText: '输入你的游戏内昵称',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '当前 LP 积分',
-                              hintText: '28000',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '当前 MR 评分',
-                              hintText: '1650',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: colors.accentPrimary.withOpacity(0.25),
-                          backgroundColor: colors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? colors.accentPrimary : colors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: Text('取消', style: TextStyle(color: colors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: colors.accentPrimary,
-                    foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
-                  ),
-                  onPressed: () async {
-                    String input = controller.text.trim();
-                    final reg = RegExp(r'(\\d{8,12})');
-                    final match = reg.firstMatch(input);
-                    final extractedId = match != null ? match.group(1)! : input;
-                    final lpVal = int.tryParse(lpController.text.trim()) ?? 28000;
-                    final mrVal = int.tryParse(mrController.text.trim()) ?? 1650;
-                    final fighterName = nameController.text.trim().isNotEmpty
-                        ? nameController.text.trim()
-                        : 'SF6_Player';
-
-                    if (extractedId.isNotEmpty) {
-                      await authService.addAccountFromShortId(
-                        shortId: extractedId,
-                        fighterId: fighterName,
-                        platformType: selectedPlatform,
-                        lp: lpVal,
-                        mr: mrVal,
-                      );
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('已成功绑定玩家: $fighterName (Short ID: $extractedId)'),
-                            backgroundColor: colors.winGreen,
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  child: const Text('确认绑定', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _SettingsQuickBindDialog(authService: authService),
     );
   }
 
@@ -1304,13 +1116,36 @@ class SettingsScreen extends StatelessWidget {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _buildLogFilterChip(context, '全部 (${AppLogger.instance.logs.length})', 'ALL', selectedFilter, setModalState),
+                        _buildLogFilterChip(
+                          context,
+                          '全部 (${AppLogger.instance.logs.length})',
+                          selectedFilter == 'ALL',
+                          () => setModalState(() => selectedFilter = 'ALL'),
+                        ),
                         const SizedBox(width: 6),
-                        _buildLogFilterChip(context, '异常/警告 ($errorWarnCount)', 'ISSUES', selectedFilter, setModalState, alertColor: colors.loseRed),
+                        _buildLogFilterChip(
+                          context,
+                          '异常/警告 ($errorWarnCount)',
+                          selectedFilter == 'ISSUES',
+                          () => setModalState(() => selectedFilter = 'ISSUES'),
+                          alertColor: colors.loseRed,
+                        ),
                         const SizedBox(width: 6),
-                        _buildLogFilterChip(context, '同步流水 ($syncCount)', 'SYNC', selectedFilter, setModalState, alertColor: colors.winGreen),
+                        _buildLogFilterChip(
+                          context,
+                          '同步流水 ($syncCount)',
+                          selectedFilter == 'SYNC',
+                          () => setModalState(() => selectedFilter = 'SYNC'),
+                          alertColor: colors.winGreen,
+                        ),
                         const SizedBox(width: 6),
-                        _buildLogFilterChip(context, '网络抓包 ($netCount)', 'NET', selectedFilter, setModalState, alertColor: colors.accentPrimary),
+                        _buildLogFilterChip(
+                          context,
+                          '网络抓包 ($netCount)',
+                          selectedFilter == 'NET',
+                          () => setModalState(() => selectedFilter = 'NET'),
+                          alertColor: colors.accentPrimary,
+                        ),
                       ],
                     ),
                   ),
@@ -1468,14 +1303,19 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildLogFilterChip(BuildContext context, String label, String value, String selected, void Function(void Function()) setModalState, {Color? alertColor}) {
+  Widget _buildLogFilterChip(
+    BuildContext context,
+    String label,
+    bool isSelected,
+    VoidCallback onSelected, {
+    Color? alertColor,
+  }) {
     final colors = context.themeColors;
-    final isSelected = selected == value;
     final activeColor = alertColor ?? colors.accentPrimary;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      onSelected: (_) => setModalState(() => selected = value),
+      onSelected: (_) => onSelected(),
       selectedColor: activeColor.withOpacity(0.25),
       backgroundColor: colors.bgSecondary,
       labelStyle: TextStyle(
@@ -1511,7 +1351,10 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
 
-    final res = await BackupService.instance.exportBackup(shortId: activePlat?.shortId);
+    final res = await BackupService.instance.exportBackup(
+      shortId: activePlat?.shortId,
+      platform: activePlat?.platformType.code,
+    );
     if (!context.mounted) return;
     Navigator.of(context, rootNavigator: true).pop(); // dismiss loading dialog
 
@@ -1588,193 +1431,1052 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _showImportDataModal(BuildContext context) async {
-    final colors = context.themeColors;
-    final files = await BackupService.instance.listLocalBackups();
-    final pasteController = TextEditingController();
+  Future<void> _showBindPlatformDialog(
+    BuildContext context,
+    CapcomAccount activeAccount,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _SettingsBindPlatformDialog(
+        authService: authService,
+        battleLogService: battleLogService,
+        activeAccount: activeAccount,
+      ),
+    );
+  }
 
+  Future<void> _showImportDataModal(BuildContext context) async {
+    final files = await BackupService.instance.listLocalBackups();
     if (!context.mounted) return;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (modalCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Container(
-              height: MediaQuery.of(ctx).size.height * 0.75,
-              padding: const EdgeInsets.all(20),
+      builder: (_) => _ImportBackupModalSheet(
+        files: files,
+        authService: authService,
+        battleLogService: battleLogService,
+        statsService: statsService,
+        socialService: socialService,
+        onSettingsReloaded: onUpdateSettings,
+      ),
+    );
+  }
+}
+
+class _SettingsEditProfileDialog extends StatefulWidget {
+  final AuthService authService;
+  final BattleLogService? battleLogService;
+
+  const _SettingsEditProfileDialog({
+    required this.authService,
+    this.battleLogService,
+  });
+
+  @override
+  State<_SettingsEditProfileDialog> createState() => _SettingsEditProfileDialogState();
+}
+
+class _SettingsEditProfileDialogState extends State<_SettingsEditProfileDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _shortIdController;
+  late final TextEditingController _lpController;
+  late final TextEditingController _mrController;
+  late PlatformType _selectedPlatform;
+  late String _selectedMainCharId;
+
+  @override
+  void initState() {
+    super.initState();
+    final activePlat = widget.authService.activePlatform;
+    _nameController = TextEditingController(text: activePlat?.fighterId ?? '');
+    _shortIdController = TextEditingController(text: activePlat?.shortId ?? '');
+    _lpController = TextEditingController(text: '${activePlat?.currentLp ?? 0}');
+    _mrController = TextEditingController(text: '${activePlat?.currentMr ?? 0}');
+    _selectedPlatform = activePlat?.platformType ?? PlatformType.steam;
+    final rawChar = activePlat?.mainCharId.isNotEmpty == true ? activePlat!.mainCharId : 'ryu';
+    _selectedMainCharId = Sf6Characters.all.any((c) => c.id == rawChar) ? rawChar : 'ryu';
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _shortIdController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final activePlat = widget.authService.activePlatform;
+    final guardedCharId = Sf6Characters.all.any((c) => c.id == _selectedMainCharId)
+        ? _selectedMainCharId
+        : 'ryu';
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.borderSubtle),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.edit, color: colors.accentPrimary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '修改玩家资料与主用角色',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameController,
+              decoration: InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                prefixIcon: Icon(Icons.person, size: 20, color: colors.accentPrimary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _shortIdController,
+              decoration: InputDecoration(
+                labelText: 'Short ID (个人主页 10 位识别码)',
+                prefixIcon: Icon(Icons.tag, size: 20, color: colors.accentWarning),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('选择主玩角色 (Main Character)：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
               decoration: BoxDecoration(
-                color: colors.bgCardSolid,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                color: colors.bgSecondary,
+                borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: colors.borderSubtle),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.restore, color: colors.accentPrimary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '从本地备份恢复战绩与数据',
-                          style: TextStyle(
-                            color: colors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: colors.titleFontFamily,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.close, color: colors.textTertiary),
-                        onPressed: () => Navigator.pop(modalCtx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '支持选择本地 SF6_Assistant_Backups 目录中的备份文件一键恢复，或直接粘贴 JSON 文本。导入采用增量合并，不会丢失现有对战。',
-                    style: TextStyle(color: colors.textSecondary, fontSize: 12),
-                  ),
-                  const SizedBox(height: 14),
-                  Text('已发现的本地备份文件：', style: TextStyle(color: colors.accentPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  if (files.isEmpty)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colors.bgSecondary,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text('暂未检测到历史导出备份，可在上方点击“导出战绩与数据备份”先建立备份。', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 180),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: files.length,
-                        separatorBuilder: (_, __) => Divider(height: 1, color: colors.borderSubtle),
-                        itemBuilder: (c, idx) {
-                          final f = files[idx];
-                          final fileName = f.path.split(Platform.pathSeparator).last;
-                          final sizeKb = (f.lengthSync() / 1024).toStringAsFixed(1);
-                          return ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.description, color: colors.accentWarning, size: 20),
-                            title: Text(fileName, style: TextStyle(color: colors.textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
-                            subtitle: Text('$sizeKb KB • 点击立即恢复', style: TextStyle(color: colors.textTertiary, fontSize: 10)),
-                            trailing: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: colors.accentPrimary,
-                                foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                minimumSize: Size.zero,
-                              ),
-                              child: const Text('导入', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                              onPressed: () async {
-                                final res = await BackupService.instance.importBackupFromFile(f);
-                                if (!modalCtx.mounted) return;
-                                Navigator.pop(modalCtx);
-                                if (res.success) {
-                                  final activePlat = authService.activePlatform;
-                                  if (activePlat != null && battleLogService != null) {
-                                    await battleLogService!.loadRecords(
-                                      shortId: activePlat.shortId,
-                                      platform: activePlat.platformType.code,
-                                    );
-                                  }
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(res.message), backgroundColor: colors.winGreen),
-                                    );
-                                  }
-                                } else {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(res.message), backgroundColor: colors.loseRed),
-                                    );
-                                  }
-                                }
-                              },
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: guardedCharId,
+                  isExpanded: true,
+                  dropdownColor: colors.bgCardSolid,
+                  items: Sf6Characters.all.map((c) {
+                    return DropdownMenuItem<String>(
+                      value: c.id,
+                      child: Row(
+                        children: [
+                          CharacterAvatar(characterId: c.id, size: 26, showBorder: false),
+                          const SizedBox(width: 8),
+                          Text(c.nameZh, style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '(${c.archetype})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: colors.textTertiary, fontSize: 10),
                             ),
-                          );
-                        },
+                          ),
+                        ],
                       ),
-                    ),
-                  const SizedBox(height: 14),
-                  Text('或直接粘贴备份 JSON 文本：', style: TextStyle(color: colors.accentWarning, fontSize: 12, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: pasteController,
-                    maxLines: 3,
-                    style: TextStyle(color: colors.textPrimary, fontSize: 11, fontFamily: 'monospace'),
-                    decoration: InputDecoration(
-                      hintText: '在此粘贴导出的 JSON 数据文本...',
-                      hintStyle: TextStyle(color: colors.textTertiary, fontSize: 11),
-                      filled: true,
-                      fillColor: colors.bgSecondary,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: colors.borderSubtle)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: colors.borderSubtle)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: colors.winGreen,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      icon: const Icon(Icons.file_upload, size: 18),
-                      label: const Text('解析并合并导入粘贴的数据', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      onPressed: () async {
-                        final textVal = pasteController.text.trim();
-                        if (textVal.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('请先粘贴备份 JSON 内容')),
-                          );
-                          return;
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setState(() {
+                        _selectedMainCharId = val;
+                        final usages = widget.battleLogService?.userProfile?.characterUsages ?? [];
+                        final match = usages.where((u) => u.characterId.toLowerCase() == val.toLowerCase()).toList();
+                        if (match.isNotEmpty && (match.first.lp > 0 || match.first.mr > 0)) {
+                          _lpController.text = '${match.first.lp}';
+                          _mrController.text = '${match.first.mr}';
                         }
-                        final res = await BackupService.instance.importBackupJson(textVal);
-                        if (!modalCtx.mounted) return;
-                        Navigator.pop(modalCtx);
-                        if (res.success) {
-                          final activePlat = authService.activePlatform;
-                          if (activePlat != null && battleLogService != null) {
-                            await battleLogService!.loadRecords(
-                              shortId: activePlat.shortId,
-                              platform: activePlat.platformType.code,
-                            );
-                          }
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(res.message), backgroundColor: colors.winGreen),
-                            );
-                          }
-                        } else {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(res.message), backgroundColor: colors.loseRed),
-                            );
-                          }
-                        }
-                      },
-                    ),
+                      });
+                    }
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: '当前 LP 积分'),
                   ),
-                ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: '当前 MR 评分'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: colors.accentPrimary.withOpacity(0.25),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? colors.accentPrimary : colors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+          ),
+          onPressed: () async {
+            final newSid = _shortIdController.text.trim().isNotEmpty ? _shortIdController.text.trim() : (activePlat?.shortId ?? '');
+            final newName = _nameController.text.trim().isNotEmpty
+                ? _nameController.text.trim()
+                : (activePlat?.fighterId.isNotEmpty == true ? activePlat!.fighterId : (newSid.isNotEmpty ? '玩家_$newSid' : '未命名玩家'));
+            final newLp = int.tryParse(_lpController.text.trim()) ?? (activePlat?.currentLp ?? 0);
+            final newMr = int.tryParse(_mrController.text.trim()) ?? (activePlat?.currentMr ?? 0);
+
+            await widget.authService.updateActiveProfile(
+              fighterId: newName,
+              shortId: newSid,
+              platformType: _selectedPlatform,
+              lp: newLp,
+              mr: newMr,
+              mainCharId: guardedCharId,
+              clubName: activePlat?.clubName,
+              characterUsages: activePlat?.characterUsages,
+            );
+
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('已成功更新玩家档案：$newName (主用角色: ${Sf6Characters.getById(guardedCharId).nameZh})'),
+                backgroundColor: colors.winGreen,
               ),
             );
           },
+          child: const Text('保存修改', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsQuickBindDialog extends StatefulWidget {
+  final AuthService authService;
+
+  const _SettingsQuickBindDialog({required this.authService});
+
+  @override
+  State<_SettingsQuickBindDialog> createState() => _SettingsQuickBindDialogState();
+}
+
+class _SettingsQuickBindDialogState extends State<_SettingsQuickBindDialog> {
+  final TextEditingController _controller = TextEditingController();
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _lpController = TextEditingController(text: '0');
+  final TextEditingController _mrController = TextEditingController(text: '0');
+  PlatformType _selectedPlatform = PlatformType.steam;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _nameController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.borderSubtle),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.person_add, color: colors.accentPrimary),
+          const SizedBox(width: 8),
+          Text('绑定玩家 Short ID / 链接', style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '输入 10 位 Short ID 或粘贴个人主页 URL：',
+              style: TextStyle(color: colors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              decoration: const InputDecoration(
+                labelText: 'Short ID 或个人主页网址',
+                hintText: '例如 1234567890 或 https://.../profile/1234567890',
+              ),
+              onChanged: (val) {
+                final reg = RegExp(r'/profile/(\d+)');
+                final match = reg.firstMatch(val);
+                if (match != null) {
+                  _controller.text = match.group(1)!;
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                hintText: '输入你的游戏内昵称',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '当前 LP 积分',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '当前 MR 评分',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: colors.accentPrimary.withOpacity(0.25),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? colors.accentPrimary : colors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+          ),
+          onPressed: () async {
+            final input = _controller.text.trim();
+            final reg = RegExp(r'(\d{8,12})');
+            final match = reg.firstMatch(input);
+            final extractedId = match != null ? match.group(1)! : input;
+            if (!RegExp(r'^\d{8,12}$').hasMatch(extractedId)) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('请输入有效的 8-12 位数字 Short ID 或个人主页 URL')),
+              );
+              return;
+            }
+            final lpVal = int.tryParse(_lpController.text.trim()) ?? 0;
+            final mrVal = int.tryParse(_mrController.text.trim()) ?? 0;
+            final fighterName = _nameController.text.trim().isNotEmpty
+                ? _nameController.text.trim()
+                : '玩家_$extractedId';
+
+            await widget.authService.addAccountFromShortId(
+              shortId: extractedId,
+              fighterId: fighterName,
+              platformType: _selectedPlatform,
+              lp: lpVal,
+              mr: mrVal,
+            );
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('已成功绑定玩家: $fighterName (Short ID: $extractedId)'),
+                backgroundColor: colors.winGreen,
+              ),
+            );
+          },
+          child: const Text('确认绑定', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
+  }
+}
+
+class _ImportBackupModalSheet extends StatefulWidget {
+  final List<File> files;
+  final AuthService authService;
+  final BattleLogService? battleLogService;
+  final StatsService? statsService;
+  final SocialService? socialService;
+  final Function(AppSettings) onSettingsReloaded;
+
+  const _ImportBackupModalSheet({
+    required this.files,
+    required this.authService,
+    this.battleLogService,
+    this.statsService,
+    this.socialService,
+    required this.onSettingsReloaded,
+  });
+
+  @override
+  State<_ImportBackupModalSheet> createState() => _ImportBackupModalSheetState();
+}
+
+class _ImportBackupModalSheetState extends State<_ImportBackupModalSheet> {
+  final TextEditingController _pasteController = TextEditingController();
+
+  @override
+  void dispose() {
+    _pasteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleImportResult(ImportResult res) async {
+    final colors = context.themeColors;
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    if (res.success) {
+      await widget.authService.initialize();
+      final restoredSettings = await StorageService.instance.getSettings();
+      widget.onSettingsReloaded(restoredSettings);
+
+      final activePlat = widget.authService.activePlatform;
+      if (activePlat != null) {
+        await widget.battleLogService?.loadRecords(
+          shortId: activePlat.shortId,
+          platform: activePlat.platformType.code,
+          fighterId: activePlat.fighterId,
+          lp: activePlat.currentLp,
+          mr: activePlat.currentMr,
+          mainCharId: activePlat.mainCharId,
+          clubName: activePlat.clubName,
+          characterUsages: activePlat.characterUsages,
         );
-      },
+        await widget.statsService?.loadStats(
+          shortId: activePlat.shortId,
+          platform: activePlat.platformType.code,
+        );
+        await widget.socialService?.loadSocialData(
+          clubName: activePlat.clubName,
+          shortId: activePlat.shortId,
+          platform: activePlat.platformType.code,
+        );
+      }
+      messenger.showSnackBar(
+        SnackBar(content: Text(res.message), backgroundColor: colors.winGreen),
+      );
+    } else {
+      messenger.showSnackBar(
+        SnackBar(content: Text(res.message), backgroundColor: colors.loseRed),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.75,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: colors.bgCardSolid,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border.all(color: colors.borderSubtle),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+          Row(
+            children: [
+              Icon(Icons.restore, color: colors.accentPrimary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '从本地备份恢复战绩与数据',
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: colors.titleFontFamily,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: Icon(Icons.close, color: colors.textTertiary),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '支持选择本地 SF6_Assistant_Backups 目录中的备份文件一键恢复，或直接粘贴 JSON 文本。导入采用增量合并，不会丢失现有对战。',
+            style: TextStyle(color: colors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 14),
+          Text('已发现的本地备份文件：', style: TextStyle(color: colors.accentPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          if (widget.files.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colors.bgSecondary,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('暂未检测到历史导出备份，可在上方点击“导出战绩与数据备份”先建立备份。', style: TextStyle(color: colors.textSecondary, fontSize: 11)),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: widget.files.length,
+                separatorBuilder: (_, __) => Divider(height: 1, color: colors.borderSubtle),
+                itemBuilder: (c, idx) {
+                  final f = widget.files[idx];
+                  final fileName = f.path.split(Platform.pathSeparator).last;
+                  final sizeKb = (f.lengthSync() / 1024).toStringAsFixed(1);
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.description, color: colors.accentWarning, size: 20),
+                    title: Text(fileName, style: TextStyle(color: colors.textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
+                    subtitle: Text('$sizeKb KB • 点击立即恢复', style: TextStyle(color: colors.textTertiary, fontSize: 10)),
+                    trailing: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: colors.accentPrimary,
+                        foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text('导入', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      onPressed: () async {
+                        final res = await BackupService.instance.importBackupFromFile(f);
+                        await _handleImportResult(res);
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: 14),
+          Text('或直接粘贴备份 JSON 文本：', style: TextStyle(color: colors.accentWarning, fontSize: 12, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _pasteController,
+            maxLines: 3,
+            style: TextStyle(color: colors.textPrimary, fontSize: 11, fontFamily: 'monospace'),
+            decoration: InputDecoration(
+              hintText: '在此粘贴导出的 JSON 数据文本...',
+              hintStyle: TextStyle(color: colors.textTertiary, fontSize: 11),
+              filled: true,
+              fillColor: colors.bgSecondary,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: colors.borderSubtle)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: colors.borderSubtle)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: colors.winGreen,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: const Icon(Icons.file_upload, size: 18),
+              label: const Text('解析并合并导入粘贴的数据', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              onPressed: () async {
+                final textVal = _pasteController.text.trim();
+                if (textVal.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('请先粘贴备份 JSON 内容')),
+                  );
+                  return;
+                }
+                final res = await BackupService.instance.importBackupJson(textVal);
+                await _handleImportResult(res);
+              },
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+class _SettingsBindPlatformDialog extends StatefulWidget {
+  final AuthService authService;
+  final BattleLogService? battleLogService;
+  final CapcomAccount activeAccount;
+
+  const _SettingsBindPlatformDialog({
+    required this.authService,
+    this.battleLogService,
+    required this.activeAccount,
+  });
+
+  @override
+  State<_SettingsBindPlatformDialog> createState() =>
+      _SettingsBindPlatformDialogState();
+}
+
+class _SettingsBindPlatformDialogState
+    extends State<_SettingsBindPlatformDialog> {
+  late final TextEditingController _shortIdController;
+  late final TextEditingController _fighterIdController;
+  late PlatformType _selectedPlatform;
+  late bool _reuseCurrentCookie;
+  bool _overwriteExistingCookie = false;
+
+  PlatformProfile? _findLinkedPlatform(PlatformType type) {
+    for (final p in widget.activeAccount.linkedPlatforms) {
+      if (p.platformType == type) return p;
+    }
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final linkedTypes =
+        widget.activeAccount.linkedPlatforms.map((p) => p.platformType).toSet();
+    _selectedPlatform = PlatformType.values.firstWhere(
+      (t) => !linkedTypes.contains(t),
+      orElse: () => PlatformType.steam,
+    );
+    final existing = _findLinkedPlatform(_selectedPlatform);
+    _shortIdController = TextEditingController(text: existing?.shortId ?? '');
+    _fighterIdController = TextEditingController(
+      text: existing?.fighterId ?? widget.activeAccount.displayName,
+    );
+    _reuseCurrentCookie =
+        widget.activeAccount.effectiveCookieSession.trim().isNotEmpty;
+    _overwriteExistingCookie = false;
+  }
+
+  @override
+  void dispose() {
+    _shortIdController.dispose();
+    _fighterIdController.dispose();
+    super.dispose();
+  }
+
+  void _onSelectPlatform(PlatformType platform) {
+    final existing = _findLinkedPlatform(platform);
+    setState(() {
+      _selectedPlatform = platform;
+      _overwriteExistingCookie = false;
+      if (existing != null) {
+        _shortIdController.text = existing.shortId;
+        _fighterIdController.text = existing.fighterId;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final existingSelected = _findLinkedPlatform(_selectedPlatform);
+    final hasOwnExistingCookie = existingSelected != null &&
+        existingSelected.cookieSession.trim().isNotEmpty;
+    final hasSession =
+        widget.activeAccount.effectiveCookieSession.trim().isNotEmpty;
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.borderSubtle),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.add_link, color: colors.accentPrimary, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '绑定/关联其他平台档案',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: colors.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '为当前账号（${widget.activeAccount.displayName}）新增或更新其他游玩平台的档案与 Short ID：',
+              style: TextStyle(
+                color: colors.textSecondary,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '选择目标平台',
+              style: TextStyle(
+                color: colors.textSecondary,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                final isLinked = _findLinkedPlatform(p) != null;
+                return ChoiceChip(
+                  label: Text('${p.displayName}${isLinked ? ' (已绑定)' : ''}'),
+                  selected: isSelected,
+                  onSelected: (_) => _onSelectPlatform(p),
+                  selectedColor: colors.accentPrimary.withOpacity(0.25),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected
+                        ? colors.accentPrimary
+                        : colors.textSecondary,
+                    fontWeight:
+                        isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _shortIdController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '目标平台 Short ID 或主页链接',
+                labelStyle: TextStyle(color: colors.textSecondary, fontSize: 12),
+                hintText: '例如 2332899051 或 /profile/2332899051',
+                hintStyle: TextStyle(color: colors.textTertiary, fontSize: 11),
+                filled: true,
+                fillColor: colors.bgSecondary,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _fighterIdController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '该平台 Fighter ID (可选)',
+                labelStyle: TextStyle(color: colors.textSecondary, fontSize: 12),
+                hintText: '留空则沿用当前账号昵称',
+                hintStyle: TextStyle(color: colors.textTertiary, fontSize: 11),
+                filled: true,
+                fillColor: colors.bgSecondary,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+              ),
+            ),
+            if (hasOwnExistingCookie) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colors.bgSecondary,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.borderSubtle),
+                ),
+                child: hasSession
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '使用当前账号会话覆盖现有会话',
+                                  style: TextStyle(
+                                    color: colors.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '关闭时默认保留该平台现有独立会话，仅更新档案信息',
+                                  style: TextStyle(
+                                    color: colors.textTertiary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            value: _overwriteExistingCookie,
+                            activeThumbColor: colors.accentPrimary,
+                            onChanged: (v) =>
+                                setState(() => _overwriteExistingCookie = v),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Icon(
+                            Icons.verified_user_outlined,
+                            color: colors.accentPrimary,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '保留该平台现有独立会话',
+                                  style: TextStyle(
+                                    color: colors.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '当前未改动会话凭证，保存仅更新平台档案信息',
+                                  style: TextStyle(
+                                    color: colors.textTertiary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ] else if (hasSession) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colors.bgSecondary,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.borderSubtle),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '复用当前账号登录会话 (Cookie)',
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '切至该平台时可自动静默同步官方战绩',
+                            style: TextStyle(
+                              color: colors.textTertiary,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _reuseCurrentCookie,
+                      activeColor: colors.accentPrimary,
+                      onChanged: (v) => setState(() => _reuseCurrentCookie = v),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: colors.accentPrimary,
+            side: BorderSide(color: colors.accentPrimary.withOpacity(0.5)),
+          ),
+          icon: const Icon(Icons.login, size: 15),
+          label: const Text('网页登录绑定会话', style: TextStyle(fontSize: 12)),
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            navigator.pop();
+            navigator.push(
+              MaterialPageRoute(
+                builder: (_) => LoginWebViewScreen(
+                  authService: widget.authService,
+                  battleLogService: widget.battleLogService,
+                  initialPlatform: _selectedPlatform,
+                  targetAccountId: widget.activeAccount.id,
+                ),
+              ),
+            );
+          },
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+          ),
+          onPressed: () async {
+            final input = _shortIdController.text.trim();
+            final reg = RegExp(r'(\d{8,12})');
+            final match = reg.firstMatch(input);
+            final extractedId = match != null ? match.group(1)! : input;
+            if (!RegExp(r'^\d{8,12}$').hasMatch(extractedId)) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('请输入有效的 8-12 位数字 Short ID 或个人主页 URL'),
+                ),
+              );
+              return;
+            }
+            final fighterName = _fighterIdController.text.trim().isNotEmpty
+                ? _fighterIdController.text.trim()
+                : widget.activeAccount.displayName;
+            final String? cookieToSave = hasOwnExistingCookie
+                ? (_overwriteExistingCookie
+                    ? widget.activeAccount.effectiveCookieSession.trim()
+                    : null)
+                : (_reuseCurrentCookie
+                    ? widget.activeAccount.effectiveCookieSession.trim()
+                    : '');
+
+            await widget.authService.linkPlatformToActiveAccount(
+              targetAccountId: widget.activeAccount.id,
+              platformType: _selectedPlatform,
+              shortId: extractedId,
+              fighterId: fighterName,
+              cookieSession: cookieToSave,
+              switchToPlatform: true,
+            );
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  '已关联 ${_selectedPlatform.displayName} 档案 (Short ID: $extractedId)',
+                ),
+                backgroundColor: colors.winGreen,
+              ),
+            );
+          },
+          child: const Text(
+            '保存平台档案',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
     );
   }
 }

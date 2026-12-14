@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:html/parser.dart' as html_parser;
 import 'package:sf6_tracker/core/constants/characters.dart';
+import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/user_profile.dart';
 import 'package:sf6_tracker/models/battle_record.dart';
 import 'package:sf6_tracker/models/friend_model.dart';
@@ -9,7 +10,28 @@ import 'package:sf6_tracker/models/matchup_stat.dart';
 import 'package:sf6_tracker/models/play_time_model.dart';
 
 class NextDataParser {
-  static int _toInt(dynamic v, [int fallback = 0]) {
+  static const Set<String> _sentinelCharacterIds = {
+    '',
+    '0',
+    'cha',
+    'character',
+    'all',
+    'total',
+    'summary',
+    '253',
+    '254',
+    '255',
+    'random',
+    'rand',
+    'unknown',
+  };
+
+  static bool isSentinelCharacterId(dynamic rawCid) {
+    if (rawCid == null) return true;
+    return _sentinelCharacterIds.contains(rawCid.toString().trim().toLowerCase());
+  }
+
+  static int toInt(dynamic v, [int fallback = 0]) {
     if (v == null) return fallback;
     if (v is int) return v;
     if (v is num) return v.toInt();
@@ -17,12 +39,157 @@ class NextDataParser {
     return fallback;
   }
 
-  static double _toDouble(dynamic v, [double fallback = 0.0]) {
+  static double toDouble(dynamic v, [double fallback = 0.0]) {
     if (v == null) return fallback;
     if (v is double) return v;
     if (v is num) return v.toDouble();
     if (v is String) return double.tryParse(v) ?? fallback;
     return fallback;
+  }
+
+  static int _toInt(dynamic v, [int fallback = 0]) => toInt(v, fallback);
+
+  static double _toDouble(dynamic v, [double fallback = 0.0]) => toDouble(v, fallback);
+
+  static Map<String, dynamic>? extractNextDataFromHtml(String htmlContent) {
+    try {
+      final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(htmlContent);
+      if (m == null) return null;
+      final raw = m.group(1);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return null;
+    } catch (e) {
+      AppLogger.instance.warn('NextDataParser', 'Error extracting __NEXT_DATA__ from HTML: $e');
+      return null;
+    }
+  }
+
+  static Map<String, dynamic> extractBattleStatsMap(Map<String, dynamic> nextData) {
+    final props = nextData['props'];
+    final pageProps = props is Map ? props['pageProps'] : nextData;
+    final pageMap = pageProps is Map ? pageProps : nextData;
+    final playRaw = pageMap['play'];
+    final playMap = playRaw is Map ? playRaw : null;
+    final rawStats = (playMap != null ? playMap['battle_stats'] : null) ?? pageMap['battle_stats'];
+    if (rawStats is Map<String, dynamic>) return rawStats;
+    if (rawStats is Map) return Map<String, dynamic>.from(rawStats);
+    return {};
+  }
+
+  static ClubModel mergeClubDetail(ClubModel cur, ClubModel detailed, {required bool isMainClub}) {
+    return cur.copyWith(
+      clubName: detailed.clubName.isNotEmpty ? detailed.clubName : cur.clubName,
+      tag: detailed.tag.isNotEmpty ? detailed.tag : cur.tag,
+      emblemUrl: detailed.emblemUrl.isNotEmpty ? detailed.emblemUrl : cur.emblemUrl,
+      notice: detailed.notice.isNotEmpty ? detailed.notice : cur.notice,
+      memberCount: detailed.memberCount > 0 ? detailed.memberCount : cur.memberCount,
+      maxMemberCount: detailed.maxMemberCount,
+      totalMonthlyPoints: detailed.totalMonthlyPoints > 0 ? detailed.totalMonthlyPoints : cur.totalMonthlyPoints,
+      isMainClub: isMainClub,
+      onlineMemberCount: detailed.onlineMemberCount > 0 ? detailed.onlineMemberCount : cur.onlineMemberCount,
+      leaderFighterId: detailed.leaderFighterId.isNotEmpty ? detailed.leaderFighterId : cur.leaderFighterId,
+      leaderShortId: detailed.leaderShortId.isNotEmpty ? detailed.leaderShortId : cur.leaderShortId,
+      leaderPlatform: detailed.leaderPlatform.isNotEmpty ? detailed.leaderPlatform : cur.leaderPlatform,
+      tags: detailed.tags.isNotEmpty ? detailed.tags : cur.tags,
+      members: detailed.members.isNotEmpty ? detailed.members : cur.members,
+    );
+  }
+
+  static DateTime? _resolvePlayedAtOrNull(Map<String, dynamic> item) {
+    final rawTime = item['uploaded_at'] ?? item['played_at'] ?? item['created_at'] ?? item['time'];
+    if (rawTime is int) {
+      if (rawTime <= 0) return null;
+      if (rawTime > 10000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(rawTime);
+      }
+      return DateTime.fromMillisecondsSinceEpoch(rawTime * 1000);
+    } else if (rawTime is String && rawTime.isNotEmpty) {
+      final parsedInt = int.tryParse(rawTime);
+      if (parsedInt != null) {
+        if (parsedInt <= 0) return null;
+        if (parsedInt > 10000000000) {
+          return DateTime.fromMillisecondsSinceEpoch(parsedInt);
+        }
+        return DateTime.fromMillisecondsSinceEpoch(parsedInt * 1000);
+      }
+      return DateTime.tryParse(rawTime);
+    }
+    return null;
+  }
+
+  static DateTime _resolvePlayedAt(Map<String, dynamic> item) {
+    return _resolvePlayedAtOrNull(item) ?? DateTime.now();
+  }
+
+  static int _countRoundWins(List? rounds) {
+    if (rounds == null) return 0;
+    return rounds.where((r) {
+      if (r == null) return false;
+      if (r is num) return r > 0;
+      if (r is bool) return r;
+      if (r is String) {
+        final parsed = int.tryParse(r);
+        return parsed != null ? parsed > 0 : (r.isNotEmpty && r != '0' && r != 'false');
+      }
+      return false;
+    }).length;
+  }
+
+  static String _extractShortId(dynamic playerMap) {
+    if (playerMap is! Map) return '';
+    return (playerMap['player']?['short_id'] ??
+            playerMap['player_info']?['short_id'] ??
+            playerMap['personal_info']?['short_id'] ??
+            playerMap['short_id'] ??
+            playerMap['sid'] ??
+            playerMap['user_id'] ??
+            playerMap['shortId'] ??
+            '')
+        .toString()
+        .trim();
+  }
+
+  static String _extractCharacterToken(dynamic playerMap) {
+    if (playerMap is! Map) return '';
+    return (playerMap['character_id'] ??
+            playerMap['character_tool_name'] ??
+            playerMap['character_name'] ??
+            playerMap['char_id'] ??
+            playerMap['character']?['id'] ??
+            playerMap['character']?['character_id'] ??
+            playerMap['playing_character_id'] ??
+            playerMap['battle_character_id'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+  }
+
+  static String resolveReplayDedupKey(Map<String, dynamic> item) {
+    final replayId = (item['replay_id'] ?? item['replayId'] ?? item['id'] ?? '').toString().trim();
+    if (replayId.isNotEmpty) return replayId;
+    final playedAt = _resolvePlayedAtOrNull(item);
+    final p1 = item['player1_info'] ?? item['player1'] ?? item['p1'] ?? const {};
+    final p2 = item['player2_info'] ?? item['player2'] ?? item['p2'] ?? const {};
+    final p1Sid = _extractShortId(p1);
+    final p2Sid = _extractShortId(p2);
+    if (playedAt != null) {
+      return 'match_${playedAt.millisecondsSinceEpoch}_${p1Sid}_$p2Sid';
+    }
+    final p1Char = _extractCharacterToken(p1);
+    final p2Char = _extractCharacterToken(p2);
+    final p1Rounds = p1 is Map ? p1['round_results'] as List? : null;
+    final p2Rounds = p2 is Map ? p2['round_results'] as List? : null;
+    int p1Wins = _countRoundWins(p1Rounds);
+    int p2Wins = _countRoundWins(p2Rounds);
+    if (p1Wins == 0 && p2Wins == 0 && item['player1_score'] != null && item['player2_score'] != null) {
+      p1Wins = toInt(item['player1_score']);
+      p2Wins = toInt(item['player2_score']);
+    }
+    return 'match_0_${p1Sid}_${p2Sid}_${p1Char}_${p2Char}_${p1Wins}_$p2Wins';
   }
 
   static Map<String, dynamic>? extractNextData(String htmlContent) {
@@ -34,7 +201,7 @@ class NextDataParser {
       }
       return jsonDecode(scriptTag.text) as Map<String, dynamic>;
     } catch (e) {
-      print('Error parsing __NEXT_DATA__: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing __NEXT_DATA__: $e');
       return null;
     }
   }
@@ -74,11 +241,11 @@ class NextDataParser {
         totalMatches: totalMatches,
         totalWins: totalWins,
         winRate: winRate,
-        radarStats: RadarStats.defaultStats(),
+        radarStats: const RadarStats.empty(),
         updatedAt: DateTime.now(),
       );
     } catch (e) {
-      print('Error parsing UserProfile from pageProps: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing UserProfile from pageProps: $e');
       return null;
     }
   }
@@ -100,36 +267,18 @@ class NextDataParser {
       for (final item in rawList) {
         if (item is! Map<String, dynamic>) continue;
 
-        final replayId = (item['replay_id'] ?? item['replayId'] ?? item['id'] ?? '').toString();
+        final replayId = (item['replay_id'] ?? item['replayId'] ?? item['id'] ?? '').toString().trim();
+        final dedupId = resolveReplayDedupKey(item);
 
         // 1. Resolve playedAt timestamp
-        DateTime playedAt = DateTime.now();
-        final rawTime = item['uploaded_at'] ?? item['played_at'] ?? item['created_at'] ?? item['time'];
-        if (rawTime is int) {
-          if (rawTime > 10000000000) {
-            playedAt = DateTime.fromMillisecondsSinceEpoch(rawTime);
-          } else {
-            playedAt = DateTime.fromMillisecondsSinceEpoch(rawTime * 1000);
-          }
-        } else if (rawTime is String && rawTime.isNotEmpty) {
-          final parsedInt = int.tryParse(rawTime);
-          if (parsedInt != null) {
-            if (parsedInt > 10000000000) {
-              playedAt = DateTime.fromMillisecondsSinceEpoch(parsedInt);
-            } else {
-              playedAt = DateTime.fromMillisecondsSinceEpoch(parsedInt * 1000);
-            }
-          } else {
-            playedAt = DateTime.tryParse(rawTime) ?? DateTime.now();
-          }
-        }
+        final DateTime playedAt = _resolvePlayedAt(item);
 
         // 2. Resolve players
         final p1 = item['player1_info'] ?? item['player1'] ?? item['p1'] ?? {};
         final p2 = item['player2_info'] ?? item['player2'] ?? item['p2'] ?? {};
 
-        final p1Sid = (p1['player']?['short_id'] ?? p1['player_info']?['short_id'] ?? p1['personal_info']?['short_id'] ?? p1['short_id'] ?? p1['sid'] ?? p1['user_id'] ?? p1['shortId'] ?? '').toString();
-        final p2Sid = (p2['player']?['short_id'] ?? p2['player_info']?['short_id'] ?? p2['personal_info']?['short_id'] ?? p2['short_id'] ?? p2['sid'] ?? p2['user_id'] ?? p2['shortId'] ?? '').toString();
+        final p1Sid = _extractShortId(p1);
+        final p2Sid = _extractShortId(p2);
 
         final p1Fid = (p1['player']?['fighter_id'] ?? p1['player_info']?['fighter_id'] ?? p1['personal_info']?['fighter_id'] ?? p1['fighter_id'] ?? '').toString();
         final p2Fid = (p2['player']?['fighter_id'] ?? p2['player_info']?['fighter_id'] ?? p2['personal_info']?['fighter_id'] ?? p2['fighter_id'] ?? '').toString();
@@ -150,26 +299,12 @@ class NextDataParser {
         final userRounds = userPlayer['round_results'] as List?;
         final oppRounds = oppPlayer['round_results'] as List?;
 
-        int countWins(List? rounds) {
-          if (rounds == null) return 0;
-          return rounds.where((r) {
-            if (r == null) return false;
-            if (r is num) return r > 0;
-            if (r is bool) return r;
-            if (r is String) {
-              final parsed = int.tryParse(r);
-              return parsed != null ? parsed > 0 : (r.isNotEmpty && r != '0' && r != 'false');
-            }
-            return false;
-          }).length;
-        }
-
-        int userScore = countWins(userRounds);
-        int oppScore = countWins(oppRounds);
+        int userScore = _countRoundWins(userRounds);
+        int oppScore = _countRoundWins(oppRounds);
 
         if (userScore == 0 && oppScore == 0 && item['player1_score'] != null && item['player2_score'] != null) {
-          userScore = (isP1User ? item['player1_score'] : item['player2_score']) as int;
-          oppScore = (isP1User ? item['player2_score'] : item['player1_score']) as int;
+          userScore = toInt(isP1User ? item['player1_score'] : item['player2_score']);
+          oppScore = toInt(isP1User ? item['player2_score'] : item['player1_score']);
         }
 
         final winnerSide = item['winner_side'] ?? item['winner'] ?? item['winner_id'];
@@ -188,8 +323,7 @@ class NextDataParser {
             userPlayer['character']?['id'] ??
             userPlayer['character']?['character_id'] ??
             userPlayer['playing_character_id'] ??
-            userPlayer['battle_character_id'] ??
-            1;
+            userPlayer['battle_character_id'];
 
         final rawOppChar = oppPlayer['character_id'] ??
             oppPlayer['character_tool_name'] ??
@@ -198,8 +332,7 @@ class NextDataParser {
             oppPlayer['character']?['id'] ??
             oppPlayer['character']?['character_id'] ??
             oppPlayer['playing_character_id'] ??
-            oppPlayer['battle_character_id'] ??
-            1;
+            oppPlayer['battle_character_id'];
 
         final userChar = Sf6Characters.fromCapcomId(rawUserChar);
         final oppChar = Sf6Characters.fromCapcomId(rawOppChar);
@@ -269,7 +402,7 @@ class NextDataParser {
         }
 
         records.add(BattleRecord(
-          id: replayId.isNotEmpty ? replayId : 'match_${playedAt.millisecondsSinceEpoch}_${finalOppShortId}_${records.length}',
+          id: dedupId,
           shortId: userShortId,
           platform: platform,
           playedAt: playedAt,
@@ -296,7 +429,7 @@ class NextDataParser {
         ));
       }
     } catch (e) {
-      print('Error parsing BattleLog: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing BattleLog: $e');
     }
     return records;
   }
@@ -337,7 +470,7 @@ class NextDataParser {
           fighterId = shortId.isNotEmpty ? '格斗家_$shortId' : 'SF6好友';
         }
 
-        final rawCharId = banner['favorite_character_id'] ?? item['favorite_character_id'] ?? item['character_id'] ?? 1;
+        final rawCharId = banner['favorite_character_id'] ?? item['favorite_character_id'] ?? item['character_id'];
         final charId = Sf6Characters.fromCapcomId(rawCharId).id;
         final rawLp = _toInt(league['league_point'] ?? item['league_point'] ?? item['lp']);
         final rawMr = _toInt(league['master_rating'] ?? item['master_rating'] ?? item['mr']);
@@ -386,7 +519,7 @@ class NextDataParser {
         ));
       }
     } catch (e) {
-      print('Error parsing friends: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing friends: $e');
     }
     return friends;
   }
@@ -475,7 +608,7 @@ class NextDataParser {
         members: members,
       );
     } catch (e) {
-      print('Error parsing club: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing club: $e');
       return null;
     }
   }
@@ -561,7 +694,7 @@ class NextDataParser {
           if (members.isEmpty && leaderObj is Map) {
             final lBanner = leaderObj['fighter_banner_info'] is Map ? leaderObj['fighter_banner_info'] as Map : leaderObj;
             final lLeague = leaderObj['favorite_character_league_info'] is Map ? leaderObj['favorite_character_league_info'] as Map : leaderObj;
-            final lRawChar = lBanner['favorite_character_id'] ?? leaderObj['favorite_character_id'] ?? 1;
+            final lRawChar = lBanner['favorite_character_id'] ?? leaderObj['favorite_character_id'];
             final lCharId = Sf6Characters.fromCapcomId(lRawChar).id;
             final lRawLp = _toInt(lLeague['league_point'] ?? leaderObj['league_point'] ?? leaderObj['lp']);
             final lRawMr = _toInt(lLeague['master_rating'] ?? leaderObj['master_rating'] ?? leaderObj['mr']);
@@ -606,7 +739,7 @@ class NextDataParser {
         if (singleClub != null) clubs.add(singleClub);
       }
     } catch (e) {
-      print('Error parsing clubs list: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing clubs list: $e');
     }
     return clubs;
   }
@@ -642,7 +775,7 @@ class NextDataParser {
           fighterId = shortId.isNotEmpty ? '成员_$shortId' : '战队成员';
         }
 
-        final rawCharId = banner['favorite_character_id'] ?? m['favorite_character_id'] ?? m['character_id'] ?? 1;
+        final rawCharId = banner['favorite_character_id'] ?? m['favorite_character_id'] ?? m['character_id'];
         final charId = Sf6Characters.fromCapcomId(rawCharId).id;
         final rawLp = _toInt(league['league_point'] ?? m['league_point'] ?? m['lp']);
         final rawMr = _toInt(league['master_rating'] ?? m['master_rating'] ?? m['mr']);
@@ -736,7 +869,7 @@ class NextDataParser {
   }
 
   static RadarStats parseRadarStats(Map<String, dynamic> stats) {
-    if (stats.isEmpty) return RadarStats.defaultStats();
+    if (stats.isEmpty) return const RadarStats.empty();
     try {
       final di = _toDouble(stats['drive_impact']);
       final diToDi = _toDouble(stats['drive_impact_to_drive_impact']);
@@ -755,11 +888,31 @@ class NextDataParser {
       final ca = _toDouble(stats['gauge_rate_ca']);
       final rcvStun = _toDouble(stats['received_stun']);
 
-      final offense = ((di * 18.0 + pc * 18.0 + throwCount * 15.0 + cornerTime * 3.5)).clamp(45.0, 98.0);
-      final defense = ((parry * 25.0 + justParry * 70.0 + diToDi * 50.0 + (1.5 - rcvPc) * 15.0)).clamp(45.0, 98.0);
-      final technique = ((sa2 * 45.0 + sa3 * 45.0 + ca * 50.0 + pc * 15.0)).clamp(45.0, 98.0);
-      final driveGauge = ((odArts * 90.0 + diGauge * 80.0 + (1.0 - rcvStun) * 20.0)).clamp(45.0, 98.0);
-      final antiAir = ((throwTech * 80.0 + justParry * 90.0 + parry * 20.0 + (2.0 - rcvThrow) * 10.0)).clamp(45.0, 98.0);
+      final rawSum = di +
+          diToDi +
+          parry +
+          justParry +
+          pc +
+          rcvPc +
+          throwCount +
+          rcvThrow +
+          throwTech +
+          cornerTime +
+          odArts +
+          diGauge +
+          sa2 +
+          sa3 +
+          ca +
+          rcvStun;
+      if (rawSum <= 0) {
+        return const RadarStats.empty();
+      }
+
+      final offense = ((di * 18.0 + pc * 18.0 + throwCount * 15.0 + cornerTime * 3.5)).clamp(0.0, 98.0);
+      final defense = ((parry * 25.0 + justParry * 70.0 + diToDi * 50.0 + (1.5 - rcvPc) * 15.0)).clamp(0.0, 98.0);
+      final technique = ((sa2 * 45.0 + sa3 * 45.0 + ca * 50.0 + pc * 15.0)).clamp(0.0, 98.0);
+      final driveGauge = ((odArts * 90.0 + diGauge * 80.0 + (1.0 - rcvStun) * 20.0)).clamp(0.0, 98.0);
+      final antiAir = ((throwTech * 80.0 + justParry * 90.0 + parry * 20.0 + (2.0 - rcvThrow) * 10.0)).clamp(0.0, 98.0);
 
       return RadarStats(
         offense: double.parse(offense.toStringAsFixed(1)),
@@ -769,8 +922,8 @@ class NextDataParser {
         antiAir: double.parse(antiAir.toStringAsFixed(1)),
       );
     } catch (e) {
-      print('Error calculating radar stats: $e');
-      return RadarStats.defaultStats();
+      AppLogger.instance.warn('NextDataParser', 'Error calculating radar stats: $e');
+      return const RadarStats.empty();
     }
   }
 
@@ -785,15 +938,21 @@ class NextDataParser {
       for (final item in rivalList) {
         if (item is! Map) continue;
         final myCapcomId = item['character_id'];
-        final myChar = (myCapcomId == 253 || myCapcomId == '253') ? 'all' : Sf6Characters.fromCapcomId(myCapcomId).id;
+        final myCidStr = myCapcomId?.toString().trim().toLowerCase() ?? '';
+        final bool isAllMyChar = myCapcomId == 253 || myCidStr == '253' || myCidStr == 'all';
+        if (!isAllMyChar && (isSentinelCharacterId(myCapcomId) || Sf6Characters.fromCapcomId(myCapcomId).id == 'random')) {
+          continue;
+        }
+        final myChar = isAllMyChar ? 'all' : Sf6Characters.fromCapcomId(myCapcomId).id;
         final list = <MatchupStat>[];
         final rivals = item['rival_character_win_rates'] as List?;
         if (rivals != null) {
           for (final r in rivals) {
             if (r is! Map) continue;
             final oppCapcomId = r['rival_character_id'] ?? r['character_id'];
-            if (oppCapcomId == 253 || oppCapcomId == '253') continue;
+            if (isSentinelCharacterId(oppCapcomId)) continue;
             final oppChar = Sf6Characters.fromCapcomId(oppCapcomId);
+            if (oppChar.id == 'random') continue;
             final total = _toInt(r['battle_count'] ?? r['play_count'] ?? r['total_matches']);
             final wins = _toInt(r['win_count'] ?? r['wins']);
             final losses = total >= wins ? total - wins : 0;
@@ -813,7 +972,7 @@ class NextDataParser {
         }
       }
     } catch (e) {
-      print('Error parsing official rival matchups: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing official rival matchups: $e');
     }
     return result;
   }
@@ -829,11 +988,10 @@ class NextDataParser {
         for (final c in cList) {
           if (c is! Map) continue;
           final rawCid = c['character_id'] ?? c['character_tool_name'] ?? c['character_name'];
-          if (rawCid == null) continue;
-          final cidStr = rawCid.toString().trim().toLowerCase();
-          if (cidStr == '0' || cidStr == 'cha' || cidStr == 'character' || cidStr == 'all' || cidStr == 'total' || cidStr == 'summary' || cidStr.isEmpty) continue;
+          if (isSentinelCharacterId(rawCid)) continue;
 
           final cChar = Sf6Characters.fromCapcomId(rawCid);
+          if (cChar.id == 'random') continue;
           final rawLpNum = c['league_info']?['league_point'] ?? c['league_point'] ?? c['lp'] ?? 0;
           final rawMrNum = c['league_info']?['master_rating'] ?? c['master_rating'] ?? c['mr'] ?? 0;
           final rawLp = _toInt(rawLpNum);
@@ -858,16 +1016,15 @@ class NextDataParser {
         }
       }
 
-      final winList = playObj['character_win_rates'] ?? playObj['character_win_rate_list'] ?? playObj['character_list'] ?? playObj['character_play_stats'] ?? [];
+      final winList = playObj['character_win_rates'] ?? playObj['character_win_rate_list'] ?? playObj['character_list'] ?? playObj['character_play_stats'] ?? playObj['characters'] ?? [];
       if (winList is List) {
         for (final c in winList) {
           if (c is! Map) continue;
           final rawCid = c['character_id'] ?? c['character_tool_name'] ?? c['character_name'];
-          if (rawCid == null) continue;
-          final cidStr = rawCid.toString().trim().toLowerCase();
-          if (cidStr == '0' || cidStr == 'cha' || cidStr == 'character' || cidStr == 'all' || cidStr == 'total' || cidStr == 'summary' || cidStr.isEmpty) continue;
+          if (isSentinelCharacterId(rawCid)) continue;
 
           final cChar = Sf6Characters.fromCapcomId(rawCid);
+          if (cChar.id == 'random') continue;
           final matches = _toInt(c['play_count'] ?? c['total_matches'] ?? c['playing_count'] ?? c['matches'] ?? c['battle_count']);
           final wins = _toInt(c['win_count'] ?? c['wins']);
           final winRate = _toDouble(c['win_rate'], matches > 0 ? (wins / matches) * 100.0 : 0.0);
@@ -895,7 +1052,7 @@ class NextDataParser {
         }
       }
     } catch (e) {
-      print('Error parsing character usages from play: $e');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing character usages from play: $e');
     }
 
     final list = usageMap.values.toList();
@@ -1010,7 +1167,7 @@ class NextDataParser {
         );
       }
     } catch (e) {
-      print('Error parsing play time: ');
+      AppLogger.instance.warn('NextDataParser', 'Error parsing play time: $e');
     }
     return const PlayTimeModel();
   }

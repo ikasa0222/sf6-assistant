@@ -47,7 +47,15 @@ class SocialService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setClubs(List<String> clubNames) {
+  void clear() {
+    _friends = [];
+    _clubs = [];
+    _selectedClubIndex = 0;
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  void _buildClubsFromNames(List<String> clubNames) {
     _clubs = clubNames
         .where((name) => name.trim().isNotEmpty)
         .toList()
@@ -72,6 +80,10 @@ class SocialService extends ChangeNotifier {
         })
         .toList();
     _selectedClubIndex = 0;
+  }
+
+  void setClubs(List<String> clubNames) {
+    _buildClubsFromNames(clubNames);
     notifyListeners();
   }
 
@@ -79,6 +91,7 @@ class SocialService extends ChangeNotifier {
     if (clubName.trim().isEmpty) {
       _clubs = [];
       _selectedClubIndex = 0;
+      notifyListeners();
     } else {
       setClubs([clubName.trim()]);
     }
@@ -89,31 +102,38 @@ class SocialService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadSocialData({String? clubName, List<String>? clubNames, String? shortId}) async {
+  Future<void> loadSocialData({
+    String? clubName,
+    List<String>? clubNames,
+    String? shortId,
+    String? platform,
+  }) async {
+    _friends = [];
+    _clubs = [];
+    _selectedClubIndex = 0;
     _isLoading = true;
     notifyListeners();
 
-    if (shortId != null && shortId.isNotEmpty) {
-      final savedFriendsJson = await StorageService.instance.getFriendsJson(shortId);
-      final savedClubsJson = await StorageService.instance.getClubsJson(shortId);
-      if (savedFriendsJson.isNotEmpty) {
-        _friends = savedFriendsJson.map((e) => FriendModel.fromJson(e)).toList();
-      }
+    final cleanSid = shortId?.trim() ?? '';
+    if (cleanSid.isNotEmpty) {
+      final savedFriendsJson = await StorageService.instance.getFriendsJson(cleanSid, platform: platform);
+      final savedClubsJson = await StorageService.instance.getClubsJson(cleanSid, platform: platform);
+      _friends = savedFriendsJson.isNotEmpty
+          ? savedFriendsJson.map((e) => FriendModel.fromJson(e)).toList()
+          : [];
       if (savedClubsJson.isNotEmpty) {
         _clubs = savedClubsJson.map((e) => ClubModel.fromJson(e)).toList();
+        final mainIdx = _clubs.indexWhere((c) => c.isMainClub);
+        _selectedClubIndex = mainIdx != -1 ? mainIdx : 0;
       } else if (clubNames != null && clubNames.isNotEmpty) {
-        setClubs(clubNames);
+        _buildClubsFromNames(clubNames);
       } else if (clubName != null && clubName.trim().isNotEmpty) {
-        setClubs([clubName.trim()]);
-      } else {
-        _clubs = [];
+        _buildClubsFromNames([clubName.trim()]);
       }
     } else if (clubNames != null && clubNames.isNotEmpty) {
-      setClubs(clubNames);
+      _buildClubsFromNames(clubNames);
     } else if (clubName != null && clubName.trim().isNotEmpty) {
-      setClubs([clubName.trim()]);
-    } else {
-      _clubs = [];
+      _buildClubsFromNames([clubName.trim()]);
     }
 
     _isLoading = false;

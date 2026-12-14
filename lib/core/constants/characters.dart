@@ -272,7 +272,7 @@ class Sf6Characters {
       nameZh: '阿俊',
       shortCode: 'ARJ',
       avatarUrl: 'https://www.streetfighter.com/6/buckler/assets/character/arjun/icon.png',
-      archetype: '徒手瑜伽 / 灰血压制型',
+      archetype: '徒手格斗 / 灰血压制型',
     ),
     Sf6Character(
       id: 'random',
@@ -284,10 +284,39 @@ class Sf6Characters {
     ),
   ];
 
+  static const Sf6Character unknown = Sf6Character(
+    id: 'unknown',
+    nameEn: 'Unknown',
+    nameZh: '未知角色',
+    shortCode: '?',
+    avatarUrl: '',
+    archetype: '未知',
+  );
+
   static Sf6Character getById(String id) {
-    if (id.trim().isEmpty) return all.first;
     final trimmed = id.trim();
+    if (trimmed.isEmpty) return unknown;
+
+    for (final c in all) {
+      if (c.nameZh == trimmed ||
+          c.id.toLowerCase() == trimmed.toLowerCase() ||
+          c.nameEn.toLowerCase() == trimmed.toLowerCase() ||
+          (c.id != 'random' && c.shortCode.toLowerCase() == trimmed.toLowerCase())) {
+        return c;
+      }
+    }
+
     final lower = trimmed.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (lower.isEmpty ||
+        lower == '0' ||
+        lower == 'cha' ||
+        lower == 'character' ||
+        lower == 'all' ||
+        lower == 'total' ||
+        lower == 'summary' ||
+        lower == 'unknown') {
+      return unknown;
+    }
     if (lower == 'random' || lower == 'rand' || lower == '254' || lower == '255') {
       return all.firstWhere((c) => c.id == 'random');
     }
@@ -308,35 +337,27 @@ class Sf6Characters {
     for (final c in all) {
       if (c.id.replaceAll(RegExp(r'[^a-z0-9]'), '') == lower ||
           c.nameEn.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == lower ||
-          c.nameZh == trimmed ||
           c.shortCode.toLowerCase() == lower) {
         return c;
       }
     }
 
-    return Sf6Character(
-      id: lower.isNotEmpty ? lower : 'custom',
-      nameEn: id,
-      nameZh: id,
-      shortCode: id.length >= 3 ? id.substring(0, 3).toUpperCase() : id.toUpperCase(),
-      avatarUrl: 'https://www.streetfighter.com/6/buckler/assets/character/$lower/icon.png',
-      archetype: '格斗家',
-    );
+    return unknown;
   }
 
   static Sf6Character fromCapcomId(dynamic id) {
-    if (id == null) return all.first;
+    if (id == null) return unknown;
     final s = id.toString().trim().toLowerCase();
     if (s == '0' || s == 'cha' || s == 'character' || s == 'all' || s == 'total' || s == 'summary' || s == 'unknown' || s.isEmpty) {
-      return all.first;
+      return unknown;
     }
     if (s == 'random' || s == 'rand' || s == '254' || s == '255') {
       return getById('random');
     }
     if (id is int || (id is String && int.tryParse(id) != null)) {
       final num = id is int ? id : int.parse(id as String);
-      if (num == 0) return all.first;
-      if (num >= 250) return getById('random');
+      if (num == 0) return unknown;
+      if (num == 254 || num == 255) return getById('random');
       const capcomMap = {
         1: 'ryu',
         2: 'luke',
@@ -376,7 +397,7 @@ class Sf6Characters {
       };
       final charId = capcomMap[num];
       if (charId != null) return getById(charId);
-      return getById('char_$num');
+      return unknown;
     }
     return getById(id.toString());
   }

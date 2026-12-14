@@ -8,12 +8,15 @@ import 'package:sf6_tracker/core/constants/ranks.dart';
 import 'package:sf6_tracker/core/network/next_data_parser.dart';
 import 'package:sf6_tracker/core/storage/database_helper.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
+import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/battle_record.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
 import 'package:sf6_tracker/models/friend_model.dart';
+import 'package:sf6_tracker/models/player_note.dart';
 import 'package:sf6_tracker/models/user_profile.dart';
 import 'package:sf6_tracker/models/play_time_model.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
+import 'package:sf6_tracker/services/notes_service.dart';
 import 'package:sf6_tracker/ui/widgets/battle_card_item.dart';
 import 'package:sf6_tracker/ui/widgets/character_avatar.dart';
 import 'package:sf6_tracker/ui/widgets/rank_badge.dart';
@@ -31,6 +34,7 @@ class PlayerProfileScreen extends StatefulWidget {
   final String clubName;
   final String clubRole;
   final AuthService? authService;
+  final NotesService? notesService;
 
   const PlayerProfileScreen({
     super.key,
@@ -46,6 +50,7 @@ class PlayerProfileScreen extends StatefulWidget {
     this.clubName = '',
     this.clubRole = '',
     this.authService,
+    this.notesService,
   });
 
   @override
@@ -72,21 +77,60 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
   String _characterUsagesError = '';
   bool _showAllCharacterUsages = false;
 
+  late final NotesService _notesService;
+  bool _notesLoaded = false;
+
   @override
   void initState() {
     super.initState();
+    _notesService = widget.notesService ?? NotesService();
     _checkFollowStatus();
     _loadHeadToHeadRecords();
     _fetchCharacterRankings();
+    _loadMatchingNotes();
+  }
+
+  Future<void> _loadMatchingNotes() async {
+    if (_notesLoaded) return;
+    try {
+      if (_notesService.notes.isEmpty) {
+        await _notesService.loadNotes();
+      }
+      if (mounted) {
+        setState(() => _notesLoaded = true);
+      }
+    } catch (e) {
+      AppLogger.instance.warn('PlayerProfile', '加载玩家对策笔记失败: $e');
+    }
   }
 
   Future<void> _checkFollowStatus() async {
-    final followed = await StorageService.instance.isFollowing(widget.shortId, widget.fighterId);
-    if (mounted) setState(() => _isFollowed = followed);
+    final ownerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (widget.authService != null && ownerSid.isEmpty) {
+      if (mounted) setState(() => _isFollowed = false);
+      return;
+    }
+    final followed = await StorageService.instance.isFollowing(
+      widget.shortId,
+      widget.fighterId,
+      ownerSid.isNotEmpty ? ownerSid : null,
+    );
+    final latestOwnerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (!mounted || latestOwnerSid != ownerSid) return;
+    setState(() => _isFollowed = followed);
   }
 
   Future<void> _toggleFollow() async {
     HapticFeedback.lightImpact();
+    final ownerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (widget.authService != null && ownerSid.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请先绑定或选择有效账号后再关注玩家')),
+        );
+      }
+      return;
+    }
     final friend = FriendModel(
       shortId: widget.shortId,
       fighterId: widget.fighterId,
@@ -98,8 +142,12 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
       mr: widget.mr,
       lastSeen: DateTime.now(),
     );
-    final nowFollowed = await StorageService.instance.toggleFollowPlayer(friend);
-    if (!mounted) return;
+    final nowFollowed = await StorageService.instance.toggleFollowPlayer(
+      friend,
+      ownerShortId: ownerSid.isNotEmpty ? ownerSid : null,
+    );
+    final latestOwnerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (!mounted || latestOwnerSid != ownerSid) return;
     setState(() => _isFollowed = nowFollowed);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -143,9 +191,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
     });
 
     try {
-      final cookieManager = CookieManager.instance();
-      final cookies = await cookieManager.getCookies(url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'));
-      final cookieHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+      final String cookieHeader = widget.authService?.activeAccount?.effectiveCookieSession ?? '';
 
       final dio = Dio(BaseOptions(
         connectTimeout: const Duration(seconds: 8),
@@ -200,18 +246,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
     });
 
     try {
-      String cookieHeader = '';
-      try {
-        final cookieManager = CookieManager.instance();
-        final cookies = await cookieManager
-            .getCookies(url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'))
-            .timeout(const Duration(seconds: 3));
-        cookieHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-      } catch (_) {}
-
-      if (cookieHeader.isEmpty && widget.authService?.activeAccount?.cookieSession.isNotEmpty == true) {
-        cookieHeader = widget.authService!.activeAccount!.cookieSession;
-      }
+      final String cookieHeader = widget.authService?.activeAccount?.effectiveCookieSession ?? '';
 
       final dio = Dio(BaseOptions(
         connectTimeout: const Duration(seconds: 8),
@@ -305,6 +340,10 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
             _buildMatchHistorySection(),
             const SizedBox(height: 16),
 
+            // 3.5 Player & Character Matchup Notes
+            _buildNotesSection(),
+            const SizedBox(height: 16),
+
             // 4. Quick Action Buttons
             _buildQuickActionButtons(),
             const SizedBox(height: 24),
@@ -375,7 +414,14 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
                     const SizedBox(height: 4),
                     Row(
                       children: [
-                        Text('Short ID: ${widget.shortId}', style: TextStyle(color: context.themeColors.textTertiary, fontSize: 12, fontFamily: 'monospace')),
+                        Flexible(
+                          child: Text(
+                            'Short ID: ${widget.shortId}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: context.themeColors.textTertiary, fontSize: 12, fontFamily: 'monospace'),
+                          ),
+                        ),
                         const SizedBox(width: 6),
                         InkWell(
                           onTap: () {
@@ -389,7 +435,10 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
@@ -403,8 +452,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
                             style: TextStyle(color: context.themeColors.accentPrimary, fontSize: 10, fontWeight: FontWeight.bold),
                           ),
                         ),
-                        if (widget.clubName.isNotEmpty) ...[
-                          const SizedBox(width: 6),
+                        if (widget.clubName.isNotEmpty)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                             decoration: BoxDecoration(
@@ -414,10 +462,11 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
                             ),
                             child: Text(
                               '[${widget.clubName}] ${widget.clubRole.isNotEmpty ? widget.clubRole : "成员"}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: context.themeColors.accentPrimary, fontSize: 10, fontWeight: FontWeight.bold),
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -431,27 +480,34 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: widget.isOnline ? context.themeColors.accentTertiary : context.themeColors.textTertiary,
-                      shape: BoxShape.circle,
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: widget.isOnline ? context.themeColors.accentTertiary : context.themeColors.textTertiary,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    widget.statusText + (widget.battleHubServer.isNotEmpty ? ' (${widget.battleHubServer})' : ''),
-                    style: TextStyle(
-                      color: widget.isOnline ? context.themeColors.accentTertiary : context.themeColors.textSecondary,
-                      fontSize: 12,
-                      fontWeight: widget.isOnline ? FontWeight.bold : FontWeight.normal,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        widget.statusText + (widget.battleHubServer.isNotEmpty ? ' (${widget.battleHubServer})' : ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: widget.isOnline ? context.themeColors.accentTertiary : context.themeColors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: widget.isOnline ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               RankBadge(rank: rank, showIconOnly: false),
             ],
           ),
@@ -459,7 +515,15 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('主力角色: ${char.nameZh}', style: TextStyle(color: context.themeColors.textSecondary, fontSize: 12)),
+              Expanded(
+                child: Text(
+                  '主力角色: ${char.nameZh}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: context.themeColors.textSecondary, fontSize: 12),
+                ),
+              ),
+              const SizedBox(width: 8),
               Text(
                 widget.mr > 0 ? '${widget.mr} MR' : '${widget.lp} LP',
                 style: TextStyle(color: context.themeColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w900),
@@ -488,17 +552,24 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.pie_chart_outline, color: context.themeColors.accentPrimary, size: 18),
-                  SizedBox(width: 8),
-                  Text(
-                    '最爱内容 / 游玩时长',
-                    style: context.themeColors.titleStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.pie_chart_outline, color: context.themeColors.accentPrimary, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '最爱内容 / 游玩时长',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.themeColors.titleStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              if (pt.formattedTotalDuration != '--')
+              if (pt.formattedTotalDuration != '--') ...[
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
@@ -515,6 +586,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
           if (hasItems && pt.totalSeconds > 0) ...[
@@ -714,36 +786,42 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.leaderboard_outlined, size: 18, color: context.themeColors.accentPrimary),
-                  const SizedBox(width: 8),
-                  Text(
-                    '角色排位积分榜',
-                    style: context.themeColors.titleStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                  if (_characterUsages.isNotEmpty) ...[
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.leaderboard_outlined, size: 18, color: context.themeColors.accentPrimary),
                     const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: context.themeColors.accentPrimary.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                    Flexible(
                       child: Text(
-                        '${_characterUsages.length} 名角色',
-                        style: TextStyle(
-                          color: context.themeColors.accentPrimary,
-                          fontSize: 10,
+                        '角色排位积分榜',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.themeColors.titleStyle(
                           fontWeight: FontWeight.bold,
+                          fontSize: 14,
                         ),
                       ),
                     ),
+                    if (_characterUsages.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: context.themeColors.accentPrimary.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '${_characterUsages.length} 名角色',
+                          style: TextStyle(
+                            color: context.themeColors.accentPrimary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
               if (!_isLoadingCharacterUsages)
                 IconButton(
@@ -1073,7 +1151,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: context.themeColors.accentPrimary,
-                  foregroundColor: Colors.white,
+                  foregroundColor: context.themeColors.isClaudeWarm ? Colors.white : Colors.black,
                   visualDensity: VisualDensity.compact,
                 ),
                 icon: const Icon(Icons.refresh, size: 16),
@@ -1136,7 +1214,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
             label: const Text('在内置浏览器查看官方 Buckler 主页', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
             style: ElevatedButton.styleFrom(
               backgroundColor: context.themeColors.accentPrimary,
-              foregroundColor: Colors.white,
+              foregroundColor: context.themeColors.isClaudeWarm ? Colors.white : Colors.black,
               padding: const EdgeInsets.symmetric(vertical: 12),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
@@ -1195,6 +1273,382 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen> {
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNotesSection() {
+    final colors = context.themeColors;
+    final mainChar = Sf6Characters.getById(widget.mainCharacterId);
+
+    return ListenableBuilder(
+      listenable: _notesService,
+      builder: (context, _) {
+        final matchingNotes = _notesService.getNotesMatching(
+          shortId: widget.shortId,
+          fighterId: widget.fighterId,
+          characterId: mainChar.id != 'unknown' ? mainChar.id : null,
+        );
+
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: colors.bgCard,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: colors.isClaudeWarm
+                ? const [BoxShadow(color: Color(0x0A402010), blurRadius: 8, offset: Offset(0, 2))]
+                : null,
+            border: Border.all(color: colors.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.menu_book_outlined, size: 18, color: colors.accentSecondary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '玩家与角色对策笔记 (${matchingNotes.length})',
+                      style: colors.titleStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: colors.accentPrimary,
+                    ),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('添加笔记', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    onPressed: () => _openNoteEditor(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (matchingNotes.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: Text(
+                      '暂无针对该玩家或 ${mainChar.nameZh} 的对策笔记',
+                      style: TextStyle(color: colors.textTertiary, fontSize: 12),
+                    ),
+                  ),
+                )
+              else
+                Column(
+                  children: matchingNotes.map((note) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.bgSecondary,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colors.borderSubtle),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (note.isCharacterNote ? colors.accentPrimary : colors.accentSecondary)
+                                      .withOpacity(0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  note.isCharacterNote ? '角色对策' : '对手笔记',
+                                  style: TextStyle(
+                                    color: note.isCharacterNote ? colors.accentPrimary : colors.accentSecondary,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  note.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colors.textPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                icon: Icon(Icons.edit_outlined, size: 17, color: colors.accentPrimary),
+                                tooltip: '编辑笔记',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                onPressed: () => _openNoteEditor(existingNote: note),
+                              ),
+                              IconButton(
+                                icon: Icon(Icons.delete_outline, size: 17, color: colors.loseRed),
+                                tooltip: '删除笔记',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                onPressed: () async {
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (dCtx) => AlertDialog(
+                                      backgroundColor: colors.bgCardSolid,
+                                      title: Text(
+                                        '删除笔记',
+                                        style: TextStyle(
+                                          color: colors.textPrimary,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      content: Text(
+                                        '确定删除「${note.title}」吗？',
+                                        style: TextStyle(color: colors.textSecondary, fontSize: 13),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(dCtx, false),
+                                          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+                                        ),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: colors.loseRed,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () => Navigator.pop(dCtx, true),
+                                          child: const Text('删除'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed == true) {
+                                    await _notesService.deleteNote(note.id);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          if (note.content.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              note.content,
+                              style: TextStyle(color: colors.textSecondary, fontSize: 12, height: 1.4),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openNoteEditor({PlayerNote? existingNote}) {
+    final defaultTarget = widget.shortId.trim().isNotEmpty
+        ? widget.shortId.trim()
+        : (widget.fighterId.trim().isNotEmpty ? widget.fighterId.trim() : widget.mainCharacterId);
+    final displayName = widget.fighterId.trim().isNotEmpty ? widget.fighterId.trim() : widget.shortId.trim();
+    final charName = Sf6Characters.getById(widget.mainCharacterId).nameZh;
+
+    showDialog(
+      context: context,
+      builder: (_) => _ProfileNoteEditorDialog(
+        notesService: _notesService,
+        existingNote: existingNote,
+        initialTargetKey: defaultTarget,
+        initialTitle: '对阵 $displayName ($charName) 对策笔记',
+      ),
+    );
+  }
+}
+
+class _ProfileNoteEditorDialog extends StatefulWidget {
+  final NotesService notesService;
+  final PlayerNote? existingNote;
+  final String initialTargetKey;
+  final String initialTitle;
+
+  const _ProfileNoteEditorDialog({
+    required this.notesService,
+    this.existingNote,
+    required this.initialTargetKey,
+    required this.initialTitle,
+  });
+
+  @override
+  State<_ProfileNoteEditorDialog> createState() => _ProfileNoteEditorDialogState();
+}
+
+class _ProfileNoteEditorDialogState extends State<_ProfileNoteEditorDialog> {
+  late final TextEditingController _targetController;
+  late final TextEditingController _titleController;
+  late final TextEditingController _contentController;
+  late final TextEditingController _tagsController;
+  late bool _isCharacterNote;
+
+  @override
+  void initState() {
+    super.initState();
+    final note = widget.existingNote;
+    _isCharacterNote = note?.isCharacterNote ?? false;
+    _targetController = TextEditingController(text: note?.targetKey ?? widget.initialTargetKey);
+    _titleController = TextEditingController(text: note?.title ?? widget.initialTitle);
+    _contentController = TextEditingController(text: note?.content ?? '');
+    _tagsController = TextEditingController(text: (note?.tags ?? const ['实战记录']).join(', '));
+  }
+
+  @override
+  void dispose() {
+    _targetController.dispose();
+    _titleController.dispose();
+    _contentController.dispose();
+    _tagsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final onAccent = colors.isClaudeWarm ? Colors.white : Colors.black;
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        widget.existingNote != null ? '编辑对策心得笔记' : '添加对策心得笔记',
+        style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('角色对策'),
+                  selected: _isCharacterNote,
+                  onSelected: (_) => setState(() => _isCharacterNote = true),
+                  selectedColor: colors.accentPrimary.withOpacity(0.2),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: _isCharacterNote ? colors.accentPrimary : colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('对手笔记'),
+                  selected: !_isCharacterNote,
+                  onSelected: (_) => setState(() => _isCharacterNote = false),
+                  selectedColor: colors.accentSecondary.withOpacity(0.2),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: !_isCharacterNote ? colors.accentSecondary : colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _targetController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: _isCharacterNote ? '目标角色 (如 ryu / ken)' : '对手 ID / Short ID',
+                labelStyle: TextStyle(color: colors.textSecondary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _titleController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '笔记标题',
+                labelStyle: TextStyle(color: colors.textSecondary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _contentController,
+              maxLines: 4,
+              style: TextStyle(color: colors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                labelText: '心得对策内容',
+                labelStyle: TextStyle(color: colors.textSecondary),
+                hintText: '如：该对手喜欢蹲防后抢招，多打拆投压制...',
+                hintStyle: TextStyle(color: colors.textTertiary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _tagsController,
+              style: TextStyle(color: colors.textPrimary, fontSize: 12),
+              decoration: InputDecoration(
+                labelText: '标签 (逗号分隔)',
+                labelStyle: TextStyle(color: colors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: onAccent,
+          ),
+          onPressed: () async {
+            final title = _titleController.text.trim();
+            if (title.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('请填写笔记标题')),
+              );
+              return;
+            }
+            final target = _targetController.text.trim().isNotEmpty
+                ? _targetController.text.trim()
+                : widget.initialTargetKey;
+            final tags = _tagsController.text
+                .split(RegExp(r'[,，]'))
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toList();
+
+            final note = PlayerNote(
+              id: widget.existingNote?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+              targetKey: target,
+              isCharacterNote: _isCharacterNote,
+              title: title,
+              content: _contentController.text.trim(),
+              tags: tags.isNotEmpty ? tags : const ['实战记录'],
+              updatedAt: DateTime.now(),
+            );
+            await widget.notesService.addOrUpdateNote(note);
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: const Text('对策心得已保存'), backgroundColor: colors.winGreen),
+            );
+          },
+          child: const Text('保存', style: TextStyle(fontWeight: FontWeight.bold)),
         ),
       ],
     );

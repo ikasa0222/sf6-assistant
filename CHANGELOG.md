@@ -4,6 +4,36 @@
 
 ---
 
+## [v1.2.9] - 2026-12-14
+
+### 🔐 多账号与多平台无感切换增强 (M2 & M4)
+- **多账号/多平台隔离与防串号机制**：
+  - `CapcomSyncEngine` 为每个身份维护独立 CookieJar 与 `hasAccountSwitched()` 写前身份锁，杜绝异步拉取期间切号导致的跨账号写入污染；
+  - `AuthService` 规范化同 Capcom ID / Short ID 合并与独立平台档案管理，`SocialService`、`StatsService` 与 `HomeScreen` 切号后全量联动刷新；
+  - `PlatformProfile` 新增向后兼容的可选 `cookieSession` 字段（优先读取平台专属会话、为空时回退主账号会话），并在设置页「当前生效的游玩平台」新增 **「+ 绑定/关联其他平台档案」** 交互入口（默认保留目标平台既有独立会话，支持显式勾选覆盖或网页登录）。
+- **切号/切平台防抖自动静默同步 (`Sf6App._onAuthChanged`)**：
+  - 切换账号或平台后先秒出本地缓存并即时刷新界面，随后按 `identityKey` 约 15 秒冷却防抖自动触发后台静默同步；
+  - 无 Cookie（Short ID 绑定）账号静默跳过不联网报错；会话过期（`needLogin: true`）给出非阻塞温和提示；同步途中再次切走时安全丢弃过期写入，且通过 `_pendingAutoSyncKey` 确保不误拦截新身份的自动同步。
+- **平台级隔离缓存与老数据无损兜底 (`StorageService`)**：
+  - 将 6 类个人缓存（`sf6_radar_*`、`sf6_usages_*`、`sf6_playtime_*`、`sf6_friends_*`、`sf6_clubs_*`、`sf6_club_name_*`）升级为按 `${shortId}_${platform}` 严格隔离读写，并**保留对旧版单 `shortId` 键的只读回退兜底**；
+  - `BackupService` 支持账号与平台双层 `cookieSession` 脱敏及新旧格式 `accountCaches` 兼容导入。
+
+### 🥋 32 全角色映射/头像纠偏与数据诚实度治理 (M3)
+- **角色映射与头像精准对齐**：
+  - 修正 `characters.dart` 中 `arjun`、`yasmine`、`sagat` 等 Buckler ID 映射并新增 `unknown` 隔离哨兵，**彻底移除破坏性 `sagat -> arjun` 历史战绩改写**，校验对齐全量 32 张 `300x300` PNG 本地头像；
+  - `DatabaseHelper` 保持 SQLite v3 非破坏性增量升级，完整保留升级前全部历史战绩与对策笔记。
+- **数据诚实度与窄屏布局加固**：
+  - 废除 `RadarStats` 虚假 `70.0` 默认分值与 `45.0` 保底夹逼（无官方数据时诚实展示空状态），移除无效 `useMockDataIfOffline` 开关，修复 `BattleType`、`BattleRecord.roundsJson` 与 `Sf6Rank`（新手/生铁 1–5/青铜 1–5）精度；
+  - 移除不可达的 `tools/` 遗留代码与冗余资产，修复首页、数据分析、战绩卡片、俱乐部详情、玩家搜索及更新公告弹窗 (`AnnouncementDialog`) 在 `320x700` 窄屏下的溢出隐患。
+
+### 🛡️ 安全脱敏、质量保障与免卸载覆盖发布
+- **日志脱敏加固**：`AppLogger.sanitizeMessage` 补齐 JSON 双引号与单引号敏感键值脱敏，`StorageService` 将残留 `print` 替换为 `AppLogger.instance.warn`。
+- **质量与工程交付**：
+  - `flutter analyze --no-pub` **0 错误 / 0 警告**；全量自动化测试扩展至 **182 项用例，100% 绿灯全部通过**；
+  - 使用原正式签名证书 `android/app/sf6_release.jks`（`com.sf6tracker.sf6_tracker`，`versionCode=2900 > 2800`）构建 Release 安装包 `dist/apk/SF6_Assistant_v1.2.9_arm64-v8a.apk`（**25.92 MiB / 27.18 MB**，27,182,668 字节），支持 v1.2.8 及更早版本老用户**无需卸载直接覆盖升级**。
+
+---
+
 ## [v1.2.8] - 2026-10-23
 
 ### 🎨 架构重大重构：色彩与字体全面模块化 (ThemePack 系统)

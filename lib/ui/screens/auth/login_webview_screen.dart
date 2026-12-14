@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
+import 'package:sf6_tracker/core/network/capcom_sync_engine.dart';
 import 'package:sf6_tracker/core/network/next_data_parser.dart';
 import 'package:sf6_tracker/core/storage/database_helper.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
@@ -15,16 +16,33 @@ import 'package:sf6_tracker/models/battle_record.dart';
 import 'package:sf6_tracker/models/club_model.dart';
 import 'package:sf6_tracker/models/matchup_stat.dart';
 import 'package:sf6_tracker/models/user_profile.dart';
-import 'package:sf6_tracker/models/play_time_model.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
+import 'package:sf6_tracker/services/battle_log_service.dart';
 
 class LoginWebViewScreen extends StatefulWidget {
   final AuthService authService;
+  final BattleLogService? battleLogService;
+  final PlatformType? initialPlatform;
+  final String? targetAccountId;
 
   const LoginWebViewScreen({
     super.key,
     required this.authService,
+    this.battleLogService,
+    this.initialPlatform,
+    this.targetAccountId,
   });
+
+  @visibleForTesting
+  static Future<bool?> showManualInputDialog(
+    BuildContext context,
+    AuthService authService,
+  ) {
+    return showDialog<bool>(
+      context: context,
+      builder: (_) => _ManualInputDialog(authService: authService),
+    );
+  }
 
   @override
   State<LoginWebViewScreen> createState() => _LoginWebViewScreenState();
@@ -34,22 +52,25 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
   InAppWebViewController? _webViewController;
   double _progress = 0;
   bool _isSyncing = false;
+  bool _cookiesReady = false;
   String _syncStatus = '正在同步数据...';
 
-  int _safeInt(dynamic v, [int fallback = 0]) {
-    if (v == null) return fallback;
-    if (v is int) return v;
-    if (v is num) return v.toInt();
-    if (v is String) return int.tryParse(v) ?? fallback;
-    return fallback;
+  @override
+  void initState() {
+    super.initState();
+    _prepareIsolatedCookieJar();
   }
 
-  double _safeDouble(dynamic v, [double fallback = 0.0]) {
-    if (v == null) return fallback;
-    if (v is double) return v;
-    if (v is num) return v.toDouble();
-    if (v is String) return double.tryParse(v) ?? fallback;
-    return fallback;
+  Future<void> _prepareIsolatedCookieJar() async {
+    try {
+      await CookieManager.instance().deleteAllCookies();
+    } catch (e) {
+      AppLogger.instance.warn('WebView', '初始化清理 Cookie 异常: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _cookiesReady = true);
+      }
+    }
   }
 
   @override
@@ -194,7 +215,11 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
                     minHeight: 3,
                   ),
                 Expanded(
-                  child: InAppWebView(
+                  child: !_cookiesReady
+                      ? const Center(
+                          child: CircularProgressIndicator(color: AppColors.accentNeonCyan),
+                        )
+                      : InAppWebView(
                     initialUrlRequest: URLRequest(
                       url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'),
                     ),
@@ -321,6 +346,19 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
   }
 
   Future<void> _performFullSync(InAppWebViewController controller) async {
+    if (_isSyncing || !CapcomSyncEngine.tryAcquireExternalSync()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('后台正在执行数据同步，请稍候再试'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+
+    widget.battleLogService?.setSyncing(true);
     setState(() {
       _isSyncing = true;
       _syncStatus = '正在检测页面状态...';
@@ -335,8 +373,8 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
           currentUrl.contains('authorize') ||
           currentUrl.contains('turnstile') ||
           currentUrl.contains('challenge')) {
-        setState(() => _isSyncing = false);
         if (mounted) {
+          setState(() => _isSyncing = false);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               backgroundColor: AppColors.loseRed,
@@ -403,9 +441,8 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
             },
           ));
           final discRes = await dio.get('https://www.streetfighter.com/6/buckler/zh-hans/fighterslist/friend');
-          final fm = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(discRes.data.toString());
-          if (fm != null) {
-            final fData = jsonDecode(fm.group(1)!);
+          final fData = NextDataParser.extractNextDataFromHtml(discRes.data.toString());
+          if (fData != null) {
             final fProps = fData['props']?['pageProps'] as Map<String, dynamic>? ?? {};
             final bInfo = fProps['fighter_banner_info'] as Map<String, dynamic>? ?? {};
             final pInfo = bInfo['personal_info'] as Map<String, dynamic>? ?? {};
@@ -420,14 +457,14 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         }
       }
 
-      // Stage C: Fallback to active platform shortId
-      if (finalSid.isEmpty) {
+      // Stage C: Fallback to active platform shortId ONLY when WebView has an active cookie session
+      if (finalSid.isEmpty && cookieHeader.isNotEmpty) {
         finalSid = widget.authService.activePlatform?.shortId ?? '';
       }
 
       if (finalSid.isEmpty) {
-        setState(() => _isSyncing = false);
         if (mounted) {
+          setState(() => _isSyncing = false);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('未能检测到当前登录账号的 Short ID，请确认卡普空官网已成功登录！'),
@@ -453,9 +490,8 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
             },
           ));
           final pRes = await dio.get('https://www.streetfighter.com/6/buckler/zh-hans/profile/$finalSid');
-          final pm = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(pRes.data.toString());
-          if (pm != null) {
-            final pData = jsonDecode(pm.group(1)!);
+          final pData = NextDataParser.extractNextDataFromHtml(pRes.data.toString());
+          if (pData != null) {
             pageProps = Map<String, dynamic>.from(pData['props']?['pageProps'] ?? {});
             AppLogger.instance.sync('SyncEngine', '成功直接提取 profile 档案 pageProps 数据');
           }
@@ -526,15 +562,9 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
       }
       if (finalName.isEmpty) finalName = '玩家_$finalSid';
 
-      int finalLp = 0;
-      int finalMr = 0;
       final leagueInfo = bannerInfo['favorite_character_league_info'] as Map<String, dynamic>? ?? {};
-      if (leagueInfo['league_point'] != null) {
-        finalLp = (leagueInfo['league_point'] as num).toInt();
-      }
-      if (leagueInfo['master_rating'] != null) {
-        finalMr = (leagueInfo['master_rating'] as num).toInt();
-      }
+      final int finalLp = NextDataParser.toInt(leagueInfo['league_point']);
+      final int finalMr = NextDataParser.toInt(leagueInfo['master_rating']);
 
       String circleName = '';
       final circleInfo = bannerInfo['main_circle'] as Map<String, dynamic>? ?? {};
@@ -585,7 +615,7 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         } catch (_) {}
       }
 
-      // 2. Fetch /play, /battlelog (pages 1..5), /friend and /circle using Dio with session cookies
+      // 2. Fetch /play, /battlelog (pages 1..10), /friend and /circle using Dio with session cookies
       setState(() => _syncStatus = '正在并发拉取历史对局与全角色胜率...');
 
       final dio = Dio(BaseOptions(
@@ -599,62 +629,33 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         receiveTimeout: const Duration(seconds: 15),
       ));
 
-      List<dynamic> rawUsages = [];
+      List<CharacterUsage> parsedCharacterUsages = [];
       List<dynamic> rawReplays = [];
+      final seenReplayKeys = <String>{};
       List<dynamic> rawFriends = [];
       List<dynamic> rawClubMembers = [];
       Map<String, dynamic> rawPlayPageProps = {};
+      Map<String, dynamic> playNextData = {};
       final circleId = circleInfo['circle_id']?.toString() ?? '';
 
       try {
         final playFuture = dio.get('https://www.streetfighter.com/6/buckler/zh-hans/profile/$finalSid/play').then((res) {
-          final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(res.data.toString());
-          if (m != null) {
-            final pData = jsonDecode(m.group(1)!);
+          final pData = NextDataParser.extractNextDataFromHtml(res.data.toString());
+          if (pData != null) {
+            playNextData = pData;
             final pProps = pData['props']?['pageProps'];
-            if (pProps is Map<String, dynamic>) {
-              rawPlayPageProps = pProps;
+            if (pProps is Map) {
+              rawPlayPageProps = Map<String, dynamic>.from(pProps);
             }
-            final playObj = pProps?['play'] ?? pProps;
-            final cList = playObj?['character_league_infos'] ?? playObj?['character_league_list'] ?? playObj?['character_win_rates'] ?? playObj?['character_list'];
-            if (cList is List) {
-              final Map<String, Map<String, dynamic>> usageMap = {};
-              for (final c in cList) {
-                if (c is! Map) continue;
-                final rawCid = c['character_id'] ?? c['character_tool_name'] ?? c['character_name'];
-                final cChar = Sf6Characters.fromCapcomId(rawCid);
-                final rawLp = _safeInt(c['league_info']?['league_point'] ?? c['league_point'] ?? c['lp']);
-                final rawMr = _safeInt(c['league_info']?['master_rating'] ?? c['master_rating'] ?? c['mr']);
-                
-                // Filter out unranked/unplaced characters (e.g. -1 LP or 0 LP / 0 MR)
-                if (rawLp <= 0 && rawMr <= 0) continue;
-
-                final validLp = rawLp > 0 ? rawLp : 0;
-                final validMr = rawMr > 0 ? rawMr : 0;
-                final matches = _safeInt(c['play_count'] ?? c['total_matches'] ?? c['playing_count'] ?? c['matches']);
-                final wins = _safeInt(c['win_count'] ?? c['wins']);
-                final winRate = _safeDouble(c['win_rate'], (matches > 0 ? (wins / matches) * 100.0 : 0.0));
-
-                usageMap[cChar.id] = {
-                  'character_id': cChar.id,
-                  'league_point': validLp,
-                  'master_rating': validMr,
-                  'play_count': matches,
-                  'win_count': wins,
-                  'win_rate': winRate,
-                };
-              }
-              rawUsages = usageMap.values.toList();
-            }
+            parsedCharacterUsages = NextDataParser.parseCharacterUsagesFromPlay(pData);
           }
         }).catchError((e) {
           AppLogger.instance.warn('SyncEngine', '拉取 /play 异常: $e');
         });
 
         final friendFuture = dio.get('https://www.streetfighter.com/6/buckler/zh-hans/fighterslist/friend').then((res) {
-          final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(res.data.toString());
-          if (m != null) {
-            final fData = jsonDecode(m.group(1)!);
+          final fData = NextDataParser.extractNextDataFromHtml(res.data.toString());
+          if (fData != null) {
             final fFriends = NextDataParser.parseFriends(fData);
             if (fFriends.isNotEmpty) {
               rawFriends = fFriends.map((f) => f.toJson()).toList();
@@ -665,99 +666,14 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         });
 
         final clubFuture = Future(() async {
-          List<ClubModel> parsedClubs = [];
-          
-          // 1. Try official /club/list first (Capcom official route for all joined clubs)
-          try {
-            final listRes = await dio.get('https://www.streetfighter.com/6/buckler/zh-hans/club/list');
-            final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(listRes.data.toString());
-            if (m != null) {
-              final cData = jsonDecode(m.group(1)!);
-              parsedClubs = NextDataParser.parseClubsList(cData);
-              if (parsedClubs.isNotEmpty) {
-                AppLogger.instance.info('SyncEngine', '从 /club/list 成功解析 ${parsedClubs.length} 个俱乐部');
-              }
-            }
-          } catch (e) {
-            AppLogger.instance.warn('SyncEngine', '拉取 /club/list 异常: $e');
-          }
-
-          // 2. Fallback to /profile/$finalSid/club
-          if (parsedClubs.isEmpty) {
-            try {
-              final profRes = await dio.get('https://www.streetfighter.com/6/buckler/zh-hans/profile/$finalSid/club');
-              final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(profRes.data.toString());
-              if (m != null) {
-                final cData = jsonDecode(m.group(1)!);
-                parsedClubs = NextDataParser.parseClubsList(cData);
-                if (parsedClubs.isNotEmpty) {
-                  AppLogger.instance.info('SyncEngine', '从 /profile/$finalSid/club 解析出 ${parsedClubs.length} 个俱乐部');
-                }
-              }
-            } catch (e) {
-              AppLogger.instance.warn('SyncEngine', '拉取 /profile/$finalSid/club 异常: $e');
-            }
-          }
-
-          // 3. Fallback to main_circle from profile banner
-          if (parsedClubs.isEmpty && circleName.isNotEmpty) {
-            parsedClubs.add(ClubModel(
-              clubId: circleId.isNotEmpty ? circleId : 'club_${circleName.hashCode.abs()}',
-              clubName: circleName,
-              tag: circleInfo['circle_tag']?.toString() ?? (circleName.length > 4 ? circleName.substring(0, 4).toUpperCase() : circleName.toUpperCase()),
-              isMainClub: true,
-              memberCount: 0,
-              members: [],
-            ));
-          }
-
-          // 4. Concurrently fetch full details for each club (/club/[clubid])
-          final detailedClubs = <ClubModel>[];
-          final realMainClubId = parsedClubs.any((c) => c.isMainClub)
-              ? parsedClubs.firstWhere((c) => c.isMainClub).clubId
-              : (parsedClubs.isNotEmpty ? parsedClubs.first.clubId : '');
-
-          for (int i = 0; i < parsedClubs.length; i++) {
-            final cur = parsedClubs[i];
-            final bool isThisMain = cur.clubId == realMainClubId || (realMainClubId.isEmpty && i == 0);
-
-            if (cur.clubId.isNotEmpty && !cur.clubId.startsWith('club_')) {
-              try {
-                final detailRes = await dio.get('https://www.streetfighter.com/6/buckler/zh-hans/club/${cur.clubId}');
-                final dm = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(detailRes.data.toString());
-                if (dm != null) {
-                  final dData = jsonDecode(dm.group(1)!);
-                  final detailed = NextDataParser.parseClub(dData);
-                  if (detailed != null) {
-                    detailedClubs.add(cur.copyWith(
-                      clubName: detailed.clubName.isNotEmpty ? detailed.clubName : cur.clubName,
-                      tag: detailed.tag.isNotEmpty ? detailed.tag : cur.tag,
-                      emblemUrl: detailed.emblemUrl.isNotEmpty ? detailed.emblemUrl : cur.emblemUrl,
-                      notice: detailed.notice.isNotEmpty ? detailed.notice : cur.notice,
-                      memberCount: detailed.memberCount > 0 ? detailed.memberCount : cur.memberCount,
-                      maxMemberCount: detailed.maxMemberCount,
-                      totalMonthlyPoints: detailed.totalMonthlyPoints > 0 ? detailed.totalMonthlyPoints : cur.totalMonthlyPoints,
-                      isMainClub: isThisMain,
-                      onlineMemberCount: detailed.onlineMemberCount > 0 ? detailed.onlineMemberCount : cur.onlineMemberCount,
-                      leaderFighterId: detailed.leaderFighterId.isNotEmpty ? detailed.leaderFighterId : cur.leaderFighterId,
-                      leaderShortId: detailed.leaderShortId.isNotEmpty ? detailed.leaderShortId : cur.leaderShortId,
-                      leaderPlatform: detailed.leaderPlatform.isNotEmpty ? detailed.leaderPlatform : cur.leaderPlatform,
-                      tags: detailed.tags.isNotEmpty ? detailed.tags : cur.tags,
-                      members: detailed.members.isNotEmpty ? detailed.members : cur.members,
-                    ));
-                    AppLogger.instance.info('SyncEngine', '成功获取战队 [${detailed.clubName}] 成员 ${detailed.members.length} 人 (在线 ${detailed.members.where((m) => m.isOnline).length} 人)');
-                    continue;
-                  }
-                }
-              } catch (e) {
-                AppLogger.instance.warn('SyncEngine', '拉取战队详情 /club/${cur.clubId} 异常: $e');
-              }
-            }
-            detailedClubs.add(cur.copyWith(isMainClub: isThisMain));
-          }
-
+          final detailedClubs = await CapcomSyncEngine.fetchClubsWithDetails(
+            dio: dio,
+            shortId: finalSid,
+            circleInfo: circleInfo,
+            circleName: circleName,
+          );
           rawClubMembers = detailedClubs.map((c) => c.toJson()).toList();
-          AppLogger.instance.info('SyncEngine', '俱乐部同步完成，共持久化 ${rawClubMembers.length} 个战队俱乐部');
+          AppLogger.instance.info('SyncEngine', '俱乐部同步完成，共解析 ${rawClubMembers.length} 个战队俱乐部');
         }).catchError((e) {
           AppLogger.instance.warn('SyncEngine', '俱乐部同步过程异常: $e');
         });
@@ -766,20 +682,17 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
           final p = idx + 1;
           final url = 'https://www.streetfighter.com/6/buckler/zh-hans/profile/$finalSid/battlelog${p > 1 ? '?page=$p' : ''}';
           return dio.get(url).then((res) {
-            final m = RegExp(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>').firstMatch(res.data.toString());
-            if (m != null) {
-              final bData = jsonDecode(m.group(1)!);
+            final bData = NextDataParser.extractNextDataFromHtml(res.data.toString());
+            if (bData != null) {
               final bProps = bData['props']?['pageProps'];
               final rList = bProps?['replay_list'] ?? bProps?['battle_list'] ?? bProps?['battlelog'] ?? bProps?['replays'] ?? bProps?['play']?['replay_list'];
               if (rList is List && rList.isNotEmpty) {
                 for (final item in rList) {
-                  final rId = item['replay_id'] ?? item['id'] ?? '${item['uploaded_at']}_${item['player1_info']?['short_id']}';
-                  final exists = rawReplays.any((ex) {
-                    final exId = ex['replay_id'] ?? ex['id'] ?? '${ex['uploaded_at']}_${ex['player1_info']?['short_id']}';
-                    return exId == rId;
-                  });
-                  if (!exists) {
-                    rawReplays.add(item);
+                  if (item is! Map) continue;
+                  final itemMap = item is Map<String, dynamic> ? item : Map<String, dynamic>.from(item);
+                  final rId = NextDataParser.resolveReplayDedupKey(itemMap);
+                  if (seenReplayKeys.add(rId)) {
+                    rawReplays.add(itemMap);
                   }
                 }
               }
@@ -800,45 +713,14 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
       }
 
       // 3. Fallback character usages from pageProps['play'] if /play had no data
-      if (rawUsages.isEmpty && pageProps['play'] != null) {
-        final playObj = pageProps['play'];
-        final cList = playObj['character_league_infos'] ?? playObj['character_league_list'] ?? playObj['character_win_rates'] ?? playObj['character_list'] ?? playObj['characters'];
-        if (cList is List) {
-          final Map<String, Map<String, dynamic>> usageMap = {};
-          for (final c in cList) {
-            if (c is! Map) continue;
-            final rawCid = c['character_id'] ?? c['character_tool_name'] ?? c['character_name'];
-            final cChar = Sf6Characters.fromCapcomId(rawCid);
-            final rawLp = _safeInt(c['league_info']?['league_point'] ?? c['league_point'] ?? c['lp']);
-            final rawMr = _safeInt(c['league_info']?['master_rating'] ?? c['master_rating'] ?? c['mr']);
-            
-            if (rawLp <= 0 && rawMr <= 0) continue;
-
-            final validLp = rawLp > 0 ? rawLp : 0;
-            final validMr = rawMr > 0 ? rawMr : 0;
-            final matches = _safeInt(c['play_count'] ?? c['total_matches'] ?? c['playing_count'] ?? c['matches']);
-            final wins = _safeInt(c['win_count'] ?? c['wins']);
-            final winRate = _safeDouble(c['win_rate'], (matches > 0 ? (wins / matches) * 100.0 : 0.0));
-
-            usageMap[cChar.id] = {
-              'character_id': cChar.id,
-              'league_point': validLp,
-              'master_rating': validMr,
-              'play_count': matches,
-              'win_count': wins,
-              'win_rate': winRate,
-            };
-          }
-          rawUsages = usageMap.values.toList();
-        }
-      }
-
-      if (rawUsages.isNotEmpty) {
-        rawUsages.sort((a, b) => _safeInt(b['play_count']).compareTo(_safeInt(a['play_count'])));
+      if (parsedCharacterUsages.isEmpty && pageProps['play'] != null) {
+        parsedCharacterUsages = NextDataParser.parseCharacterUsagesFromPlay({
+          'props': {'pageProps': pageProps},
+        });
       }
 
       // 4. Accurately resolve user's real character from match history
-      String resolvedCharId = 'luke';
+      String resolvedCharId = '';
       if (rawReplays.isNotEmpty) {
         final counts = <String, int>{};
         for (final r in rawReplays) {
@@ -847,58 +729,63 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
           final p1Sid = (p1['player']?['short_id'] ?? p1['player_info']?['short_id'] ?? p1['personal_info']?['short_id'] ?? p1['short_id'] ?? p1['sid'] ?? '').toString();
           final isP1 = (p1Sid == finalSid || p1Sid.contains(finalSid));
           final userP = isP1 ? p1 : p2;
-          final rawChar = userP['character_id'] ?? userP['character_tool_name'] ?? userP['character_name'] ?? userP['char_id'] ?? 1;
+          final rawChar = userP['character_id'] ?? userP['character_tool_name'] ?? userP['character_name'] ?? userP['char_id'];
           final charObj = Sf6Characters.fromCapcomId(rawChar);
-          counts[charObj.id] = (counts[charObj.id] ?? 0) + 1;
+          if (charObj.id != 'unknown' && charObj.id != 'random') {
+            counts[charObj.id] = (counts[charObj.id] ?? 0) + 1;
+          }
         }
         if (counts.isNotEmpty) {
           final sorted = counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
           resolvedCharId = sorted.first.key;
         }
-      } else if (rawUsages.isNotEmpty) {
-        resolvedCharId = Sf6Characters.fromCapcomId(rawUsages.first['character_id']).id;
-      } else {
-        resolvedCharId = Sf6Characters.fromCapcomId(favCharId).id;
+      }
+      if (resolvedCharId.isEmpty && parsedCharacterUsages.isNotEmpty) {
+        final validUsages = parsedCharacterUsages.where(
+          (u) => u.characterId != 'unknown' && u.characterId != 'random' && u.characterId.isNotEmpty,
+        );
+        if (validUsages.isNotEmpty) {
+          resolvedCharId = validUsages.first.characterId;
+        }
+      }
+      if (resolvedCharId.isEmpty) {
+        final favObj = Sf6Characters.fromCapcomId(favCharId);
+        resolvedCharId = (favObj.id != 'unknown' && favObj.id != 'random') ? favObj.id : 'ryu';
       }
 
       int resolvedPayloadLp = finalLp;
       int resolvedPayloadMr = finalMr;
-      if (rawUsages.isNotEmpty) {
-        Map<String, dynamic>? mainU;
-        for (final u in rawUsages) {
-          if (u is Map) {
-            final uCid = Sf6Characters.fromCapcomId(u['character_id']).id;
-            if (uCid.toLowerCase() == resolvedCharId.toLowerCase()) {
-              mainU = Map<String, dynamic>.from(u);
-              break;
-            }
+      final rankedUsages = parsedCharacterUsages.where((u) => u.lp > 0 || u.mr > 0).toList();
+      if (rankedUsages.isNotEmpty) {
+        CharacterUsage? mainU;
+        for (final u in rankedUsages) {
+          if (u.characterId.toLowerCase() == resolvedCharId.toLowerCase()) {
+            mainU = u;
+            break;
           }
         }
-        if (mainU != null) {
-          final cLp = _safeInt(mainU['league_point'] ?? mainU['lp']);
-          final cMr = _safeInt(mainU['master_rating'] ?? mainU['mr']);
-          if (cLp > 0 || cMr > 0) {
-            resolvedPayloadLp = cLp;
-            resolvedPayloadMr = cMr;
-          }
+        if (mainU != null && (mainU.lp > 0 || mainU.mr > 0)) {
+          resolvedPayloadLp = mainU.lp;
+          resolvedPayloadMr = mainU.mr;
         }
       }
 
       // 5. Parse official career rival matchups
-      final officialMatchups = NextDataParser.parseOfficialRivalMatchups(
-        {'play': rawPlayPageProps['play'] ?? rawPlayPageProps ?? pageProps['play'] ?? {}}
-      );
+      final Map<String, dynamic> effectiveNextData = playNextData.isNotEmpty
+          ? playNextData
+          : {'props': {'pageProps': pageProps}};
+      final officialMatchups = NextDataParser.parseOfficialRivalMatchups(effectiveNextData);
 
       // 6. Parse official playstyle radar battle stats
-      final rawBattleStats = (rawPlayPageProps['play']?['battle_stats'] ?? rawPlayPageProps['battle_stats'] ?? pageProps['play']?['battle_stats'] ?? pageProps['battle_stats']) as Map<String, dynamic>? ?? {};
+      final rawBattleStats = NextDataParser.extractBattleStatsMap(effectiveNextData);
       final radarStats = NextDataParser.parseRadarStats(rawBattleStats);
 
       // 7. Parse play time
       final parsedPlayTime = NextDataParser.parsePlayTime(
-        rawPlayPageProps.isNotEmpty ? rawPlayPageProps : pageProps,
+        rawPlayPageProps.isNotEmpty ? {'props': {'pageProps': rawPlayPageProps}} : {'props': {'pageProps': pageProps}},
       );
 
-      setState(() => _isSyncing = false);
+      if (mounted) setState(() => _isSyncing = false);
 
       final payload = {
         'short_id': finalSid,
@@ -909,7 +796,7 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         'circle_id': circleId,
         'favorite_char_id': resolvedCharId,
         'replays': rawReplays,
-        'character_usages': rawUsages,
+        'character_usages': parsedCharacterUsages,
         'official_matchups': officialMatchups,
         'friends': rawFriends,
         'club_members': rawClubMembers,
@@ -918,528 +805,57 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         'detected_platform': detectedPlatform,
       };
 
-      AppLogger.instance.net('SyncEngine', '子页面网络抓包: /play=${rawUsages.length}角色, 官方全量对策表=${officialMatchups.length}条, /battlelog=${rawReplays.length}对局, /friend=${rawFriends.length}好友, /club=${rawClubMembers.length}俱乐部, 六维战斗评估=[攻:${radarStats.offense}, 防:${radarStats.defense}, 技:${radarStats.technique}, 槽:${radarStats.driveGauge}, 空:${radarStats.antiAir}]');
+      AppLogger.instance.net('SyncEngine', '子页面网络抓包: /play=${parsedCharacterUsages.length}角色, 官方全量对策表=${officialMatchups.length}条, /battlelog=${rawReplays.length}对局, /friend=${rawFriends.length}好友, /club=${rawClubMembers.length}俱乐部, 五维战斗评估=[攻:${radarStats.offense}, 防:${radarStats.defense}, 技:${radarStats.technique}, 槽:${radarStats.driveGauge}, 空:${radarStats.antiAir}]');
       AppLogger.instance.sync('SyncEngine', '全分子系统抓取就绪: Fighter ID=$finalName, LP=$finalLp, 平台=${detectedPlatform.displayName}, 战队=[$circleName], 实战主用角色=[${Sf6Characters.getById(resolvedCharId).nameZh}]');
-      _showConfirmProfileDialog(context, payload);
+      if (mounted) {
+        _showConfirmProfileDialog(context, payload);
+      }
     } catch (e, stackTrace) {
-      setState(() => _isSyncing = false);
+      if (mounted) setState(() => _isSyncing = false);
       AppLogger.instance.error('SyncEngine', '同步流程异常: $e', stackTrace);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('动态抓取异常: $e'), backgroundColor: AppColors.loseRed),
         );
       }
+    } finally {
+      CapcomSyncEngine.releaseExternalSync();
+      widget.battleLogService?.setSyncing(false);
     }
   }
 
   void _showConfirmProfileDialog(BuildContext context, Map<String, dynamic> data) {
-    final shortId = (data['short_id'] ?? '').toString();
-    final fighterId = (data['fighter_id'] ?? '').toString();
-    final lp = (data['league_point'] as num?)?.toInt() ?? 0;
-    final mr = (data['master_rating'] as num?)?.toInt() ?? 0;
-    final circleName = (data['circle_name'] ?? '').toString();
-    final circleId = (data['circle_id'] ?? '').toString();
-    final favCharStr = (data['favorite_char_id'] ?? 'elena').toString();
-    final rawReplays = data['replays'] as List? ?? [];
-    final rawUsages = data['character_usages'] as List? ?? [];
-    final officialMatchups = (data['official_matchups'] as Map<String, List<MatchupStat>>?) ?? {};
-    final rawFriends = data['friends'] as List? ?? [];
-    final rawClubMembers = data['club_members'] as List? ?? [];
-
-    // Helper to find character's LP & MR in rawUsages
-    Map<String, dynamic> findCharUsage(String charId) {
-      if (rawUsages.isEmpty) return {};
-      for (final u in rawUsages) {
-        if (u is! Map) continue;
-        final uCharId = u['character_id']?.toString().toLowerCase();
-        final uObj = Sf6Characters.fromCapcomId(u['character_id']);
-        if (uCharId == charId.toLowerCase() || uObj.id == charId.toLowerCase()) {
-          return Map<String, dynamic>.from(u);
-        }
-      }
-      return {};
-    }
-
-    int initialLp = lp;
-    int initialMr = mr;
-    if (rawUsages.isNotEmpty) {
-      final match = findCharUsage(favCharStr);
-      if (match.isNotEmpty) {
-        final cLp = _safeInt(match['league_point'] ?? match['lp']);
-        final cMr = _safeInt(match['master_rating'] ?? match['mr']);
-        if (cLp > 0 || cMr > 0) {
-          initialLp = cLp;
-          initialMr = cMr;
-        }
-      }
-    }
-
-    final nameController = TextEditingController(text: fighterId);
-    final shortIdController = TextEditingController(text: shortId);
-    final lpController = TextEditingController(text: '$initialLp');
-    final mrController = TextEditingController(text: '$initialMr');
-    PlatformType selectedPlatform = (data['detected_platform'] as PlatformType?) ?? PlatformType.steam;
-    String selectedCharacterId = favCharStr;
-    bool isSaving = false;
-
-    showDialog(
+    showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (builderCtx, setDialogState) {
-            final currentCharObj = Sf6Characters.getById(selectedCharacterId);
-            final currentDisplayLp = int.tryParse(lpController.text.trim()) ?? initialLp;
-            return AlertDialog(
-              backgroundColor: AppColors.bgCard,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
-                children: [
-                  Icon(Icons.verified, color: AppColors.winGreen),
-                  SizedBox(width: 8),
-                  Text('确认同步官方玩家档案', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.bgSecondary,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.accentNeonCyan.withOpacity(0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.check_circle, color: AppColors.winGreen, size: 16),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '实时动态嗅探：$currentDisplayLp LP  •  本命角色: ${currentCharObj.nameZh}' +
-                                  (rawReplays.isNotEmpty ? '  •  已捕获 ${rawReplays.length} 局历史对战' : '') +
-                                  (circleName.isNotEmpty ? '  •  战队: [$circleName]' : ''),
-                              style: const TextStyle(color: AppColors.accentNeonCyan, fontSize: 11, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        hintText: '输入你的游戏内昵称',
-                        prefixIcon: Icon(Icons.person, size: 20, color: AppColors.accentNeonCyan),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: shortIdController,
-                      decoration: const InputDecoration(
-                        labelText: 'Short ID',
-                        prefixIcon: Icon(Icons.tag, size: 20, color: AppColors.accentNeonYellow),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<String>(
-                      value: Sf6Characters.all.any((c) => c.id == selectedCharacterId) ? selectedCharacterId : Sf6Characters.all.first.id,
-                      decoration: const InputDecoration(
-                        labelText: '选择/确认你的主玩角色',
-                        prefixIcon: Icon(Icons.sports_martial_arts, size: 20, color: AppColors.accentNeonCyan),
-                      ),
-                      dropdownColor: AppColors.bgCard,
-                      items: Sf6Characters.all.map((c) {
-                        return DropdownMenuItem(
-                          value: c.id,
-                          child: Text('${c.nameZh} (${c.nameEn})', style: const TextStyle(color: AppColors.textPrimary)),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setDialogState(() {
-                            selectedCharacterId = val;
-                            final match = findCharUsage(val);
-                            if (match.isNotEmpty) {
-                              final cLp = (match['league_point'] ?? match['lp'] ?? 0) as int;
-                              final cMr = (match['master_rating'] ?? match['mr'] ?? 0) as int;
-                              lpController.text = '$cLp';
-                              mrController.text = '$cMr';
-                            }
-                          });
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'LP 积分',
-                              hintText: '例如 15000',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'MR 评分 (非大师为0)',
-                              hintText: '0',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('选择游玩平台：', style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: AppColors.accentNeonCyan.withOpacity(0.3),
-                          backgroundColor: AppColors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? AppColors.accentNeonCyan : AppColors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving ? null : () => Navigator.of(dialogContext, rootNavigator: true).pop(),
-                  child: const Text('取消', style: TextStyle(color: AppColors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.winGreen,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: isSaving ? null : () async {
-                    setDialogState(() => isSaving = true);
-                    try {
-                      final finalSid = shortIdController.text.trim().isNotEmpty ? shortIdController.text.trim() : shortId;
-                      final finalName = nameController.text.trim().isNotEmpty ? nameController.text.trim() : '玩家_$finalSid';
-                      final finalLp = int.tryParse(lpController.text.trim()) ?? lp;
-                      final finalMr = int.tryParse(mrController.text.trim()) ?? 0;
-
-                      final cookieManager = CookieManager.instance();
-                      final cookies = await cookieManager.getCookies(url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'));
-                      final cookieHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-
-                      // 1. Batch insert real battle records into SQLite if any
-                      List<BattleRecord> records = [];
-                      if (rawReplays.isNotEmpty) {
-                        records = NextDataParser.parseBattleLog(
-                          {'props': {'pageProps': {'replay_list': rawReplays}}},
-                          userShortId: finalSid,
-                          platform: selectedPlatform.code,
-                        );
-                        AppLogger.instance.sql('SyncEngine', 'NextDataParser 解析完成: 原始对局 ${rawReplays.length} 条 -> 转换为 ${records.length} 条有效记录');
-                        if (records.isNotEmpty) {
-                          await DatabaseHelper.instance.deleteBattleRecordsByShortId(finalSid);
-                          await DatabaseHelper.instance.batchInsertBattleRecords(records);
-                          AppLogger.instance.sql('SyncEngine', '成功向 SQLite 写入 ${records.length} 场真实对战记录 (已清理旧记录)');
-                        }
-                      }
-
-                      // 1.1 Save official full career rival matchups
-                      if (officialMatchups.isNotEmpty) {
-                        await DatabaseHelper.instance.insertOfficialMatchupStats(
-                          shortId: finalSid,
-                          platform: selectedPlatform.code,
-                          statsMap: officialMatchups,
-                        );
-                        AppLogger.instance.sql('SyncEngine', '成功持久化官方全生涯克制总览: 包含 ${officialMatchups.length} 个角色对策表');
-                      }
-
-                      // 2. Resolve true main character
-                      String trueMainChar = selectedCharacterId;
-                      AppLogger.instance.auth('SyncEngine', '确定主玩角色: $trueMainChar (${Sf6Characters.getById(trueMainChar).nameZh})');
-
-                      // 3. Save Friends, Club Members, and Radar Battle Stats
-                      List<Map<String, dynamic>> friendsJsonList = [];
-                      if (rawFriends.isNotEmpty) {
-                        friendsJsonList = rawFriends.map((f) => f is Map ? Map<String, dynamic>.from(f) : <String, dynamic>{}).toList();
-                      }
-                      List<Map<String, dynamic>> clubsJsonList = [];
-                      if (rawClubMembers.isNotEmpty) {
-                        clubsJsonList = rawClubMembers.map((c) => c is Map ? Map<String, dynamic>.from(c) : <String, dynamic>{}).toList();
-                      } else if (circleName.isNotEmpty) {
-                        clubsJsonList.add(ClubModel(
-                          clubId: circleId.isNotEmpty ? circleId : 'club_${circleName.hashCode.abs()}',
-                          clubName: circleName,
-                          tag: circleName.length > 4 ? circleName.substring(0, 4).toUpperCase() : circleName.toUpperCase(),
-                          memberCount: 1,
-                          members: [],
-                        ).toJson());
-                      }
-
-                      await StorageService.instance.saveSocialData(
-                        finalSid,
-                        friends: friendsJsonList,
-                        clubs: clubsJsonList,
-                      );
-
-                      final radarStatsMap = (data['radar_stats'] as Map<String, dynamic>?) ?? {};
-                      if (radarStatsMap.isNotEmpty) {
-                        await StorageService.instance.saveRadarStatsJson(finalSid, radarStatsMap);
-                      }
-
-                      if (rawUsages.isNotEmpty) {
-                        final usageList = rawUsages.map((e) => e is Map ? Map<String, dynamic>.from(e) : <String, dynamic>{}).toList();
-                        await StorageService.instance.saveCharacterUsagesJson(finalSid, usageList);
-                      }
-
-                      final playTimeJson = data['play_time'] as Map<String, dynamic>?;
-                      if (playTimeJson != null && playTimeJson.isNotEmpty) {
-                        await StorageService.instance.savePlayTimeJson(finalSid, playTimeJson);
-                      }
-
-                      List<CharacterUsage> parsedCharacterUsages = [];
-                      if (rawUsages.isNotEmpty) {
-                        for (final e in rawUsages) {
-                          if (e is! Map) continue;
-                          final rawCid = e['character_id'] ?? e['character_tool_name'] ?? e['character_name'];
-                          if (rawCid == null) continue;
-                          final cidStr = rawCid.toString().trim().toLowerCase();
-                          if (cidStr == '0' || cidStr == 'cha' || cidStr == 'character' || cidStr == 'all' || cidStr == 'total' || cidStr == 'summary' || cidStr.isEmpty) continue;
-                          final cid = Sf6Characters.fromCapcomId(rawCid).id;
-                          final uLp = _safeInt(e['league_point'] ?? e['lp']);
-                          final uMr = _safeInt(e['master_rating'] ?? e['mr']);
-                          final uMatches = _safeInt(e['play_count'] ?? e['matches'] ?? e['total_matches']);
-                          final uWins = _safeInt(e['win_count'] ?? e['wins']);
-                          final uWr = _safeDouble(e['win_rate'], (uMatches > 0 ? (uWins / uMatches) * 100.0 : 0.0));
-                          parsedCharacterUsages.add(CharacterUsage(
-                            characterId: cid,
-                            matches: uMatches,
-                            wins: uWins,
-                            winRate: uWr,
-                            lp: uLp,
-                            mr: uMr,
-                          ));
-                        }
-                      }
-
-                      // 4. Save account and platform
-                      await widget.authService.addAccountFromLogin(
-                        capcomId: finalSid,
-                        displayName: finalName,
-                        cookieSession: cookieHeader,
-                        platforms: [
-                          PlatformProfile(
-                            platformType: selectedPlatform,
-                            shortId: finalSid,
-                            fighterId: finalName,
-                            avatarUrl: '',
-                            currentLp: finalLp,
-                            currentMr: finalMr,
-                            clubName: circleName,
-                            mainCharId: trueMainChar,
-                            characterUsages: parsedCharacterUsages,
-                          ),
-                        ],
-                      );
-
-                      AppLogger.instance.sync('SyncEngine', '玩家档案已持久化: $finalName ($finalSid), 主玩: $trueMainChar, 战队: [$circleName]');
-
-                      if (dialogContext.mounted) {
-                        Navigator.of(dialogContext, rootNavigator: true).pop();
-                      }
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('成功同步玩家：$finalName (LP: $finalLp, 平台: ${selectedPlatform.displayName}' + (circleName.isNotEmpty ? ', 战队: [$circleName])' : ')')),
-                            backgroundColor: AppColors.winGreen,
-                          ),
-                        );
-                        Navigator.of(context).pop();
-                      }
-                    } catch (e) {
-                      setDialogState(() => isSaving = false);
-                      AppLogger.instance.error('SyncEngine', '保存异常: $e');
-                    }
-                  },
-                  child: isSaving
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
-                      : const Text('确认并保存', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
+      builder: (_) => _ConfirmProfileDialog(
+        data: data,
+        authService: widget.authService,
+        battleLogService: widget.battleLogService,
+        initialPlatform: widget.initialPlatform,
+        targetAccountId: widget.targetAccountId,
+      ),
+    ).then((savedMessage) {
+      if (savedMessage != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(savedMessage),
+            backgroundColor: AppColors.winGreen,
+          ),
         );
-      },
-    );
+        Navigator.of(context).pop(true);
+      }
+    });
   }
 
-  void _showManualInputDialog(BuildContext context) {
-    final controller = TextEditingController(text: '');
-    final nameController = TextEditingController();
-    final lpController = TextEditingController(text: '0');
-    final mrController = TextEditingController(text: '0');
-    PlatformType selectedPlatform = PlatformType.steam;
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: AppColors.bgCard,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
-                children: [
-                  Icon(Icons.person_add, color: AppColors.accentNeonCyan),
-                  SizedBox(width: 8),
-                  Text('手动绑定玩家资料', style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '输入 10 位 Short ID 或直接粘贴个人主页 URL：',
-                      style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: controller,
-                      decoration: const InputDecoration(
-                        labelText: 'Short ID 或个人主页网址',
-                        hintText: '例如 1234567890 或 https://.../profile/1234567890',
-                      ),
-                      onChanged: (val) {
-                        final reg = RegExp(r'/profile/(\d+)');
-                        final match = reg.firstMatch(val);
-                        if (match != null) {
-                          controller.text = match.group(1)!;
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        hintText: '输入你的游戏内昵称 (如留空默认使用Short ID)',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'LP 积分',
-                              hintText: '例如 15000',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'MR 评分 (非大师填 0)',
-                              hintText: '0',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('选择游玩平台：', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: AppColors.accentNeonCyan.withOpacity(0.3),
-                          backgroundColor: AppColors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? AppColors.accentNeonCyan : AppColors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('取消', style: TextStyle(color: AppColors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accentNeonCyan,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: () async {
-                    String input = controller.text.trim();
-                    final reg = RegExp(r'(\d{8,12})');
-                    final match = reg.firstMatch(input);
-                    final extractedId = match != null ? match.group(1)! : input;
-                    final lpVal = int.tryParse(lpController.text.trim()) ?? 0;
-                    final mrVal = int.tryParse(mrController.text.trim()) ?? 0;
-                    final fighterName = nameController.text.trim().isNotEmpty
-                        ? nameController.text.trim()
-                        : '玩家_$extractedId';
-
-                    if (extractedId.isNotEmpty) {
-                      await widget.authService.addAccountFromShortId(
-                        shortId: extractedId,
-                        fighterId: fighterName,
-                        platformType: selectedPlatform,
-                        lp: lpVal,
-                        mr: mrVal,
-                      );
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('已成功绑定玩家: $fighterName (Short ID: $extractedId, 平台: ${selectedPlatform.displayName})')),
-                        );
-                        Navigator.pop(context);
-                      }
-                    }
-                  },
-                  child: const Text('确认绑定', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+  Future<void> _showManualInputDialog(BuildContext context) async {
+    final bound = await LoginWebViewScreen.showManualInputDialog(
+      context,
+      widget.authService,
     );
+    if (bound == true && context.mounted) {
+      Navigator.pop(context);
+    }
   }
 
   Future<void> _showDiagnosticModal() async {
@@ -1894,7 +1310,14 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
                   icon: const Icon(Icons.save, size: 16),
                   label: const Text('保存此数据至应用', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   onPressed: () async {
-                    await StorageService.instance.savePlayTimeJson(sid, pt.toJson());
+                    final matchedPlat = widget.authService.activePlatform?.shortId == sid
+                        ? widget.authService.activePlatform?.platformType.code
+                        : widget.initialPlatform?.code;
+                    await StorageService.instance.savePlayTimeJson(
+                      sid,
+                      pt.toJson(),
+                      platform: matchedPlat,
+                    );
                     if (ctx.mounted) Navigator.pop(ctx);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1928,5 +1351,703 @@ class _LoginWebViewScreenState extends State<LoginWebViewScreen> {
         );
       }
     }
+  }
+}
+
+class _ConfirmProfileDialog extends StatefulWidget {
+  final Map<String, dynamic> data;
+  final AuthService authService;
+  final BattleLogService? battleLogService;
+  final PlatformType? initialPlatform;
+  final String? targetAccountId;
+
+  const _ConfirmProfileDialog({
+    required this.data,
+    required this.authService,
+    this.battleLogService,
+    this.initialPlatform,
+    this.targetAccountId,
+  });
+
+  @override
+  State<_ConfirmProfileDialog> createState() => _ConfirmProfileDialogState();
+}
+
+class _ConfirmProfileDialogState extends State<_ConfirmProfileDialog> {
+  late final String _shortId;
+  late final String _fighterId;
+  late final int _lp;
+  late final int _mr;
+  late final String _circleName;
+  late final String _circleId;
+  late final List<dynamic> _rawReplays;
+  late final List<CharacterUsage> _parsedCharacterUsages;
+  late final Map<String, List<MatchupStat>> _officialMatchups;
+  late final List<dynamic> _rawFriends;
+  late final List<dynamic> _rawClubMembers;
+
+  late final TextEditingController _nameController;
+  late final TextEditingController _shortIdController;
+  late final TextEditingController _lpController;
+  late final TextEditingController _mrController;
+
+  late int _initialLp;
+  late PlatformType _selectedPlatform;
+  late String _selectedCharacterId;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final data = widget.data;
+    _shortId = (data['short_id'] ?? '').toString();
+    _fighterId = (data['fighter_id'] ?? '').toString();
+    _lp = NextDataParser.toInt(data['league_point']);
+    _mr = NextDataParser.toInt(data['master_rating']);
+    _circleName = (data['circle_name'] ?? '').toString();
+    _circleId = (data['circle_id'] ?? '').toString();
+    final favCharStr = (data['favorite_char_id'] ?? 'ryu').toString();
+    _rawReplays = data['replays'] as List? ?? [];
+    _parsedCharacterUsages = (data['character_usages'] as List?)
+            ?.whereType<CharacterUsage>()
+            .toList() ??
+        [];
+    _officialMatchups =
+        (data['official_matchups'] as Map<String, List<MatchupStat>>?) ?? {};
+    _rawFriends = data['friends'] as List? ?? [];
+    _rawClubMembers = data['club_members'] as List? ?? [];
+
+    _initialLp = _lp;
+    int initialMr = _mr;
+    if (_parsedCharacterUsages.isNotEmpty) {
+      final match = _findCharUsage(favCharStr);
+      if (match != null && (match.lp > 0 || match.mr > 0)) {
+        _initialLp = match.lp;
+        initialMr = match.mr;
+      }
+    }
+
+    _nameController = TextEditingController(text: _fighterId);
+    _shortIdController = TextEditingController(text: _shortId);
+    _lpController = TextEditingController(text: '$_initialLp');
+    _mrController = TextEditingController(text: '$initialMr');
+    _selectedPlatform =
+        widget.initialPlatform ?? (data['detected_platform'] as PlatformType?) ?? PlatformType.steam;
+    _selectedCharacterId = favCharStr;
+  }
+
+  CharacterUsage? _findCharUsage(String charId) {
+    for (final u in _parsedCharacterUsages) {
+      if (u.characterId.toLowerCase() == charId.toLowerCase()) {
+        return u;
+      }
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _shortIdController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentCharObj = Sf6Characters.getById(_selectedCharacterId);
+    final currentDisplayLp =
+        int.tryParse(_lpController.text.trim()) ?? _initialLp;
+
+    return AlertDialog(
+      backgroundColor: AppColors.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Row(
+        children: [
+          Icon(Icons.verified, color: AppColors.winGreen),
+          SizedBox(width: 8),
+          Text(
+            '确认同步官方玩家档案',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.bgSecondary,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: AppColors.accentNeonCyan.withOpacity(0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle, color: AppColors.winGreen, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '实时动态嗅探：$currentDisplayLp LP  •  本命角色: ${currentCharObj.nameZh}' +
+                          (_rawReplays.isNotEmpty ? '  •  已捕获 ${_rawReplays.length} 局历史对战' : '') +
+                          (_circleName.isNotEmpty ? '  •  战队: [$_circleName]' : ''),
+                      style: const TextStyle(
+                        color: AppColors.accentNeonCyan,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                hintText: '输入你的游戏内昵称',
+                prefixIcon: Icon(Icons.person, size: 20, color: AppColors.accentNeonCyan),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _shortIdController,
+              decoration: const InputDecoration(
+                labelText: 'Short ID',
+                prefixIcon: Icon(Icons.tag, size: 20, color: AppColors.accentNeonYellow),
+              ),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              value: Sf6Characters.all.any((c) => c.id == _selectedCharacterId)
+                  ? _selectedCharacterId
+                  : Sf6Characters.all.first.id,
+              decoration: const InputDecoration(
+                labelText: '选择/确认你的主玩角色',
+                prefixIcon: Icon(Icons.sports_martial_arts, size: 20, color: AppColors.accentNeonCyan),
+              ),
+              dropdownColor: AppColors.bgCard,
+              items: Sf6Characters.all.map((c) {
+                return DropdownMenuItem(
+                  value: c.id,
+                  child: Text('${c.nameZh} (${c.nameEn})', style: const TextStyle(color: AppColors.textPrimary)),
+                );
+              }).toList(),
+              onChanged: (val) {
+                if (val != null) {
+                  setState(() {
+                    _selectedCharacterId = val;
+                    final match = _findCharUsage(val);
+                    if (match != null) {
+                      _lpController.text = '${match.lp}';
+                      _mrController.text = '${match.mr}';
+                    }
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'LP 积分',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'MR 评分 (非大师为0)',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              '选择游玩平台：',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: AppColors.accentNeonCyan.withOpacity(0.3),
+                  backgroundColor: AppColors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? AppColors.accentNeonCyan : AppColors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context, rootNavigator: true).pop(),
+          child: const Text('取消', style: TextStyle(color: AppColors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.winGreen,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  if (!CapcomSyncEngine.tryAcquireExternalSync()) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('后台正在执行数据同步，请稍候再试')),
+                      );
+                    }
+                    return;
+                  }
+                  widget.battleLogService?.setSyncing(true);
+                  setState(() => _isSaving = true);
+                  try {
+                    final finalSid = _shortIdController.text.trim().isNotEmpty
+                        ? _shortIdController.text.trim()
+                        : _shortId;
+                    final finalName = _nameController.text.trim().isNotEmpty
+                        ? _nameController.text.trim()
+                        : '玩家_$finalSid';
+                    final finalLp = int.tryParse(_lpController.text.trim()) ?? _lp;
+                    final finalMr = int.tryParse(_mrController.text.trim()) ?? 0;
+
+                    final cookieManager = CookieManager.instance();
+                    final cookies = await cookieManager.getCookies(
+                      url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'),
+                    );
+                    final cookieHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+
+                    // 1. Incremental batch insert real battle records into SQLite (preserve archived history)
+                    List<BattleRecord> records = [];
+                    if (_rawReplays.isNotEmpty) {
+                      records = NextDataParser.parseBattleLog(
+                        {'props': {'pageProps': {'replay_list': _rawReplays}}},
+                        userShortId: finalSid,
+                        platform: _selectedPlatform.code,
+                      );
+                      AppLogger.instance.sql(
+                        'SyncEngine',
+                        'NextDataParser 解析完成: 原始对局 ${_rawReplays.length} 条 -> 转换为 ${records.length} 条有效记录',
+                      );
+                      if (records.isNotEmpty) {
+                        await DatabaseHelper.instance.batchInsertBattleRecords(records);
+                        AppLogger.instance.sql(
+                          'SyncEngine',
+                          '成功向 SQLite 写入 ${records.length} 场真实对战记录 (增量去重写入)',
+                        );
+                      }
+                    }
+
+                    // 1.1 Save official full career rival matchups
+                    if (_officialMatchups.isNotEmpty) {
+                      await DatabaseHelper.instance.insertOfficialMatchupStats(
+                        shortId: finalSid,
+                        platform: _selectedPlatform.code,
+                        statsMap: _officialMatchups,
+                      );
+                      AppLogger.instance.sql(
+                        'SyncEngine',
+                        '成功持久化官方全生涯克制总览: 包含 ${_officialMatchups.length} 个角色对策表',
+                      );
+                    }
+
+                    // 2. Resolve true main character
+                    final trueMainChar = _selectedCharacterId;
+                    AppLogger.instance.auth(
+                      'SyncEngine',
+                      '确定主玩角色: $trueMainChar (${Sf6Characters.getById(trueMainChar).nameZh})',
+                    );
+
+                    // 3. Save Friends, Club Members, and Radar Battle Stats
+                    List<Map<String, dynamic>> friendsJsonList = [];
+                    if (_rawFriends.isNotEmpty) {
+                      friendsJsonList = _rawFriends
+                          .map((f) => f is Map ? Map<String, dynamic>.from(f) : <String, dynamic>{})
+                          .toList();
+                    }
+                    List<Map<String, dynamic>> clubsJsonList = [];
+                    if (_rawClubMembers.isNotEmpty) {
+                      clubsJsonList = _rawClubMembers
+                          .map((c) => c is Map ? Map<String, dynamic>.from(c) : <String, dynamic>{})
+                          .toList();
+                    } else if (_circleName.isNotEmpty) {
+                      clubsJsonList.add(ClubModel(
+                        clubId: _circleId.isNotEmpty ? _circleId : 'club_${_circleName.hashCode.abs()}',
+                        clubName: _circleName,
+                        tag: _circleName.length > 4
+                            ? _circleName.substring(0, 4).toUpperCase()
+                            : _circleName.toUpperCase(),
+                        memberCount: 1,
+                        members: [],
+                      ).toJson());
+                    }
+
+                    await StorageService.instance.saveSocialData(
+                      finalSid,
+                      platform: _selectedPlatform.code,
+                      friends: friendsJsonList,
+                      clubs: clubsJsonList,
+                    );
+                    if (_circleName.isNotEmpty) {
+                      await StorageService.instance.saveClubName(
+                        _circleName,
+                        finalSid,
+                        _selectedPlatform.code,
+                      );
+                    }
+
+                    final radarStatsMap =
+                        (widget.data['radar_stats'] as Map<String, dynamic>?) ?? {};
+                    if (radarStatsMap.isNotEmpty &&
+                        RadarStats.fromJson(radarStatsMap).hasData) {
+                      await StorageService.instance.saveRadarStatsJson(
+                        finalSid,
+                        radarStatsMap,
+                        platform: _selectedPlatform.code,
+                      );
+                    }
+
+                    if (_parsedCharacterUsages.isNotEmpty) {
+                      await StorageService.instance.saveCharacterUsagesJson(
+                        finalSid,
+                        _parsedCharacterUsages.map((u) => u.toJson()).toList(),
+                        platform: _selectedPlatform.code,
+                      );
+                    }
+
+                    final playTimeJson = widget.data['play_time'] as Map<String, dynamic>?;
+                    if (playTimeJson != null && playTimeJson.isNotEmpty) {
+                      await StorageService.instance.savePlayTimeJson(
+                        finalSid,
+                        playTimeJson,
+                        platform: _selectedPlatform.code,
+                      );
+                    }
+
+                    // Clear BattleLogService syncing flag after all DB/Storage writes finish so
+                    // Sf6App._onAuthChanged reloads services on same-identity re-sync, while
+                    // keeping CapcomSyncEngine external sync locked until finally.
+                    widget.battleLogService?.setSyncing(false);
+                    widget.authService.markPlatformJustSynced(_selectedPlatform.code, finalSid);
+
+                    // 4. Save account and platform
+                    final targetId = widget.targetAccountId;
+                    if (targetId != null &&
+                        widget.authService.activeAccount?.id == targetId) {
+                      await widget.authService.linkPlatformToActiveAccount(
+                        targetAccountId: targetId,
+                        platformType: _selectedPlatform,
+                        shortId: finalSid,
+                        fighterId: finalName,
+                        lp: finalLp,
+                        mr: finalMr,
+                        mainCharId: trueMainChar,
+                        clubName: _circleName,
+                        characterUsages: _parsedCharacterUsages,
+                        cookieSession: cookieHeader,
+                        switchToPlatform: true,
+                      );
+                    } else {
+                      await widget.authService.addAccountFromLogin(
+                        capcomId: finalSid,
+                        displayName: finalName,
+                        cookieSession: cookieHeader,
+                        platforms: [
+                          PlatformProfile(
+                            platformType: _selectedPlatform,
+                            shortId: finalSid,
+                            fighterId: finalName,
+                            avatarUrl: '',
+                            currentLp: finalLp,
+                            currentMr: finalMr,
+                            clubName: _circleName,
+                            mainCharId: trueMainChar,
+                            characterUsages: _parsedCharacterUsages,
+                            cookieSession: cookieHeader,
+                          ),
+                        ],
+                      );
+                    }
+
+                    AppLogger.instance.sync(
+                      'SyncEngine',
+                      '玩家档案已持久化: $finalName ($finalSid), 主玩: $trueMainChar, 战队: [$_circleName]',
+                    );
+
+                    final summaryMessage =
+                        '成功同步玩家：$finalName (LP: $finalLp, 平台: ${_selectedPlatform.displayName}' +
+                            (_circleName.isNotEmpty ? ', 战队: [$_circleName])' : ')');
+                    if (mounted) {
+                      Navigator.of(context, rootNavigator: true).pop(summaryMessage);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _isSaving = false);
+                    }
+                    AppLogger.instance.error('SyncEngine', '保存异常: $e');
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('保存玩家档案异常: $e'),
+                          backgroundColor: AppColors.loseRed,
+                        ),
+                      );
+                    }
+                  } finally {
+                    CapcomSyncEngine.releaseExternalSync();
+                    widget.battleLogService?.setSyncing(false);
+                  }
+                },
+          child: _isSaving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                )
+              : const Text(
+                  '确认并保存',
+                  style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ManualInputDialog extends StatefulWidget {
+  final AuthService authService;
+
+  const _ManualInputDialog({required this.authService});
+
+  @override
+  State<_ManualInputDialog> createState() => _ManualInputDialogState();
+}
+
+class _ManualInputDialogState extends State<_ManualInputDialog> {
+  late final TextEditingController _shortIdController;
+  late final TextEditingController _nameController;
+  late final TextEditingController _lpController;
+  late final TextEditingController _mrController;
+  PlatformType _selectedPlatform = PlatformType.steam;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shortIdController = TextEditingController();
+    _nameController = TextEditingController();
+    _lpController = TextEditingController(text: '0');
+    _mrController = TextEditingController(text: '0');
+  }
+
+  @override
+  void dispose() {
+    _shortIdController.dispose();
+    _nameController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final input = _shortIdController.text.trim();
+    final urlMatch = RegExp(r'/profile/(\d{8,12})').firstMatch(input);
+    final extractedId = urlMatch != null ? urlMatch.group(1)! : input;
+
+    if (!RegExp(r'^\d{8,12}$').hasMatch(extractedId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请输入 8-12 位数字 Short ID 或包含有效 Short ID 的个人主页网址')),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    final lpVal = int.tryParse(_lpController.text.trim()) ?? 0;
+    final mrVal = int.tryParse(_mrController.text.trim()) ?? 0;
+    final fighterName = _nameController.text.trim().isNotEmpty
+        ? _nameController.text.trim()
+        : '玩家_$extractedId';
+
+    try {
+      await widget.authService.addAccountFromShortId(
+        shortId: extractedId,
+        fighterId: fighterName,
+        platformType: _selectedPlatform,
+        lp: lpVal,
+        mr: mrVal,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已成功绑定玩家: $fighterName (Short ID: $extractedId, 平台: ${_selectedPlatform.displayName})',
+          ),
+        ),
+      );
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('绑定失败: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Row(
+        children: [
+          Icon(Icons.person_add, color: AppColors.accentNeonCyan),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '手动绑定玩家资料',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '输入 10 位 Short ID 或直接粘贴个人主页 URL：',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _shortIdController,
+              decoration: const InputDecoration(
+                labelText: 'Short ID 或个人主页网址',
+                hintText: '例如 1234567890 或 https://.../profile/1234567890',
+              ),
+              onChanged: (val) {
+                final reg = RegExp(r'/profile/(\d+)');
+                final match = reg.firstMatch(val);
+                if (match != null) {
+                  _shortIdController.text = match.group(1)!;
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                hintText: '输入你的游戏内昵称 (如留空默认使用Short ID)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'LP 积分',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'MR 评分 (非大师填 0)',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Text('选择游玩平台：', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: AppColors.accentNeonCyan.withOpacity(0.3),
+                  backgroundColor: AppColors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? AppColors.accentNeonCyan : AppColors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消', style: TextStyle(color: AppColors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accentNeonCyan,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: _isSaving ? null : _submit,
+          child: _isSaving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                )
+              : const Text('确认绑定', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
   }
 }

@@ -36,14 +36,12 @@ lib/
 ├── ui/                    # 展现层
 │   ├── screens/           # 顶级主功能界面
 │   │   ├── home/          # 仪表盘主页
-│   │   ├── battle_log/    # 无限战绩库
+│   │   ├── battle_log/    # 无限战绩库与对策笔记管理
 │   │   ├── analytics/     # 深度克制与胜率分析
 │   │   ├── social/        # 好友、战队与玩家主页
-│   │   ├── tools/         # 官方帧数表与对策心得笔记
 │   │   ├── settings/      # 设置、备份与诊断日志
 │   │   └── auth/          # 卡普空官方 WebView 登录
 │   └── widgets/           # 复用组件与卡片视觉模块
-├── data/                  # 静态预置离线数据库
 ├── app.dart               # 根级应用配置与底部导航框架
 └── main.dart              # 应用引导入口与全局防御边界
 ```
@@ -55,40 +53,30 @@ lib/
 | 功能模块 | 具体功能描述 | 涉及的核心源文件路径 |
 | :--- | :--- | :--- |
 | **视觉主题与色彩包架构** | 模块化 `ThemePack` 系统、暖纸美学（羊皮纸底、象牙白卡、碳素墨字）与电竞朋克双主题热切换、液态玻璃悬浮 Dock 栏、莫奈流动背景 | `lib/core/theme/theme_pack.dart`<br>`lib/core/theme/app_theme_colors.dart`<br>`lib/core/theme/liquid_glass_container.dart`<br>`lib/core/theme/monet_ambient_canvas.dart` |
-| **真机双轨资产加载架构** | `rootBundle.loadString` + `FrameDataDatabase.init()` 启动预加载，保留 `File` 单测降级兼容，解决真机 18 个非隆角色普通技白板缺陷 | `lib/data/frame_data_database.dart`<br>`lib/main.dart` |
-| **32 全角色权威帧数与变种** | 支持包含阿俊 (Arjun) 在内的 32 位全量官方角色，Supercombo 权威对齐，四版本独立变种 | `lib/data/frame_data_database.dart`<br>`assets/data/sf6_framedata.json` |
-| **应用引导与崩溃防御** | 全局 ErrorWidget 兜底、方向性安全容器、应用初始化 | `lib/main.dart` |
+| **32 全角色头像资产与映射隔离** | 32 位全量官方角色 `300x300` PNG 头像、Buckler ID 映射、哨兵/未知 ID 隔离至 `Sf6Characters.unknown` 与本地矢量兜底 | `lib/core/constants/characters.dart`<br>`lib/ui/widgets/character_avatar.dart`<br>`assets/images/characters/*.png` |
+| **应用引导与崩溃防御** | 全局 ErrorWidget 兜底、方向性安全容器、应用初始化与日志预热 | `lib/main.dart` |
 | **底部导航与更新弹窗** | 主界面 Tab 切换、每日启动自动更新检测、首次启动更新公告弹出 | `lib/app.dart`<br>`lib/ui/widgets/announcement_dialog.dart` |
 | **官方登录与会话拦截** | WebView 模拟官方登录、Cookie 自动拦截持久化、内置数据嗅探核验工具 | `lib/ui/screens/auth/login_webview_screen.dart`<br>`lib/services/auth_service.dart` |
-| **多账号管理与无感切换** | 完整多账号管理面板、支持保留多平台账号数据、主页英雄卡与设置页一键无感切换 | `lib/ui/screens/settings/settings_screen.dart`<br>`lib/ui/screens/home/home_screen.dart`<br>`lib/services/auth_service.dart` |
+| **多账号管理与无感切换** | 完整多账号及同账号「+ 绑定/关联其他平台档案」管理面板、支持平台级可选 `cookieSession`、`${shortId}_${platform}` 隔离缓存、主页英雄卡与设置页一键无感切换及切换后 ~15s 防抖自动静默同步 | `lib/app.dart`<br>`lib/ui/screens/settings/settings_screen.dart`<br>`lib/ui/screens/home/home_screen.dart`<br>`lib/services/auth_service.dart` |
 | **社交页全网玩家搜索** | 支持 10 位 Short ID 直达、Fighter ID 全网搜索，集成战队/好友/历史对局本地即时联想 | `lib/ui/screens/social/player_search_screen.dart`<br>`lib/ui/screens/social/social_screen.dart` |
 | **卡普空全量多线程同步** | 官方战绩、全角色排位、好友战队并发抓取、Cookie 超时安全保护、全生命周期日志埋点 | `lib/core/network/capcom_sync_engine.dart`<br>`lib/ui/widgets/quick_sync_dialog.dart` |
 | **Next.js 数据逆向解析** | 从官方 Buckler 网页 script 标签解析 JSON、提取对局详情与模式代号 | `lib/core/network/next_data_parser.dart` |
 | **仪表盘玩家英雄卡片** | 当前段位徽章、LP/MR 进度条、主玩角色标签、全球大师榜排名、快速切换账号快捷键 | `lib/ui/screens/home/home_screen.dart`<br>`lib/ui/widgets/rank_badge.dart` |
 | **多角色排位天梯榜** | 主玩角色置顶、其余按 MR/LP 排序、默认折叠显示前3位、一键切换主玩角色 | `lib/ui/screens/home/home_screen.dart` |
 | **官方最爱内容与游玩时长** | 100% 真实还原卡普空 Buckler 官方数据：解析 `content_play_time_list`（模式名、真实秒数、Top 3 排序与占比彩条）与 `battle_stats`（排位/比赛间/休闲/格斗中心总场次），彻底剔除任何虚假估算 | `lib/models/play_time_model.dart`<br>`lib/ui/screens/home/home_screen.dart`<br>`lib/ui/screens/social/player_profile_screen.dart` |
-| **近期走势与六维雷达** | 近 20 场胜率条、近 10 局 W/L 走势图、六维能力评估条形图 | `lib/ui/screens/home/home_screen.dart`<br>`lib/ui/widgets/win_rate_bar.dart` |
-| **无限战绩库列表** | 突破官方 100 局上限的本地无限存储、比赛模式与我方角色双筛选 | `lib/ui/screens/battle_log/battle_log_screen.dart`<br>`lib/services/battle_log_service.dart` |
+| **近期走势与五维能力评估** | 近 20 场胜率条、近 10 局 W/L 走势图、五维能力评估条形图（未同步时展示诚实空状态） | `lib/ui/screens/home/home_screen.dart`<br>`lib/ui/widgets/win_rate_bar.dart`<br>`lib/models/user_profile.dart` |
+| **无限战绩库列表** | 突破官方 100 局上限的本地无限存储、比赛模式与我方角色双筛选、对战笔记管理面板 | `lib/ui/screens/battle_log/battle_log_screen.dart`<br>`lib/services/battle_log_service.dart` |
 | **单局对战卡片排版** | 宽敞对手名展示、两行精简时间 (`MM-dd`/`HH:mm`) 与 MR/LP 变化居中平衡对齐、回合击杀方式、录像代码复制 | `lib/ui/widgets/battle_card_item.dart` |
-| **查看对手资料主页** | 从战绩卡片直接跳转对手个人主页、查看对手全角色天梯排位、交手历史与全网公开战绩（采用一致标准卡片） | `lib/ui/widgets/battle_card_item.dart`<br>`lib/ui/screens/social/player_profile_screen.dart` |
+| **查看对手资料主页** | 从战绩卡片直接跳转对手个人主页、查看对手全角色天梯排位、交手历史、全网公开战绩及对应对策笔记管理 | `lib/ui/widgets/battle_card_item.dart`<br>`lib/ui/screens/social/player_profile_screen.dart` |
 | **真实战报分享海报长图** | 采用 screenshot 与 share_plus 渲染生成高清 PNG 战报海报、支持系统原生多渠道分享与剪贴板复制 | `lib/ui/widgets/share_battle_dialog.dart`<br>`lib/ui/widgets/battle_card_item.dart` |
 | **深度克制与胜率分析** | 我方角色筛选、官方比赛模式联动筛选、最优/最差对策高亮、面对各对手胜率表 | `lib/ui/screens/analytics/analytics_screen.dart`<br>`lib/services/stats_service.dart` |
 | **MR 天梯走势折线图** | 基于已归档大师对局自动绘制的 MR 评分波动曲线 | `lib/ui/widgets/mr_trend_chart.dart` |
 | **好友与俱乐部战队** | 好友在线状态、战队成员列表、特别关注置顶 | `lib/ui/screens/social/social_screen.dart`<br>`lib/ui/screens/social/club_detail_screen.dart`<br>`lib/services/social_service.dart` |
-| **格斗家门户主枢纽 (Fighter Hub)** | 1:1 本地化重构格斗工具箱：角色超大幅 Hero 立绘、个性名言徽章、基础属性横幅卡片、招式表/帧数表/实用连招/碰撞框/心得笔记网格化流线入口 | `lib/ui/screens/tools/tools_screen.dart` |
-| **格斗家基础属性面板 (Attributes)** | 1:1 还原小程序四大机动维度：生命核心 (体力值)、投掷交锋 (投掷距离/受击框)、地面机动 (前后步行速度、前冲/后退帧数与位移、绿冲最短/最远距离与投/防)、空中机动 (跳跃时间 4+38+3、最高点) | `lib/ui/screens/tools/character_attributes_screen.dart`<br>`lib/models/character_stats.dart`<br>`lib/data/character_stats_database.dart` |
-| **招式表与经典/现代切换 (Movelist)** | 1:1 还原小程序招式表：经典 (Classic) 与现代 (Modern) 模式胶囊条切换、必杀技/超必杀技分类、官方图形指令与 OD 槽消耗、招式动作缩略图、点击唤起招式详情 | `lib/ui/screens/tools/movelist_screen.dart`<br>`lib/ui/widgets/move_detail_modal.dart` |
-| **招式详情弹窗 (Move Detail Modal)** | 1:1 还原小程序招式弹窗：紫色强调条与英日双语名、招式动作大图、变种版本判定表 (L/M/H/OD 发生/被防/命中)、特性解析说明、分享招式与查看完整帧数跳转 | `lib/ui/widgets/move_detail_modal.dart` |
-| **独立卡片化帧数表 (Frame Data)** | 1:1 还原小程序卡片式帧数表：经典/现代切换、招式强度徽章 (L/M/H)、发生白字、被防差红绿高亮、命中差硬直、点击卡片直达招式弹窗 | `lib/ui/screens/tools/frame_data_screen.dart`<br>`lib/services/frame_data_service.dart`<br>`lib/data/frame_data_database.dart` |
-| **连招推荐精选与卡片重构 (Combos)** | 1:1 还原小程序高颜值连招卡片：首行确反康/打断康起手红标 + 迸发/绿冲条件标签 + 官方控制器图形指令；次行 4 列紧凑排版（伤害高亮、位置条件、难度等级、斗气与 SA 槽彩条）；支持起手类型快速筛选 | `lib/ui/screens/tools/combos_screen.dart`<br>`lib/ui/widgets/combo_recipe_card.dart`<br>`lib/models/combo_recipe.dart`<br>`lib/services/combo_service.dart`<br>`assets/data/sf6_combos.json` |
-| **碰撞框判定查阅 (Hitbox Viewer)** | 1:1 还原小程序碰撞框查阅界面：角色横幅、招式分类芯片、网格标尺打击/受击判定图谱、逐帧播放与帧进控制 | `lib/ui/screens/tools/hitbox_viewer_screen.dart` |
-| **招式多模式显示切换** | 全局支持 4 种指令渲染模式：官方图形图标（红黄蓝拳脚圆底与方向箭头）、5LP 数字记法、站轻腿 中文通俗全称、现代模式按键 | `lib/ui/widgets/sf6_command_view.dart` |
-| **Supercombo GG 爬虫脚本** | 基于 Playwright + Edge 智能抓取 Supercombo GG 全角色连段与帧数，生成轻量离线 JSON 数据集 | `scripts/crawler_supercombo.py` |
-| **玩家与角色对策心得笔记** | 针对特定对手或角色的实战备忘录、实战标签 CRUD | `lib/services/notes_service.dart` |
-| **本地备份与恢复 (导出导入)** | 将本地全部战绩与对策笔记导出为独立 JSON 文件备份、防数据丢失 | `lib/services/backup_service.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
-| **软件在线更新与检查** | 接入 GitHub Releases API、代理镜像下载、版本号对比 | `lib/services/update_service.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
-| **全天候运行日志与诊断** | 内存日志记录、闪存防抖写入持久化、异常堆栈排查与一键导出 | `lib/core/utils/app_logger.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
-| **全角色与天梯段位常量** | 全角色枚举与名称、卡普空数字 ID 映射、段位积分等级划分 | `lib/core/constants/characters.dart`<br>`lib/core/constants/ranks.dart` |
+| **玩家与角色对策心得笔记** | 战绩页「对战笔记管理」Sheet 与玩家资料页对策笔记模块，支持按 Short ID / Fighter ID / 角色检索与 SQLite 持久化 CRUD | `lib/services/notes_service.dart`<br>`lib/ui/screens/battle_log/battle_log_screen.dart`<br>`lib/ui/screens/social/player_profile_screen.dart` |
+| **本地备份与恢复 (导出导入)** | 剥离敏感 Cookie 的全量 JSON 导出、非破坏性合并恢复与跳过计数提示 | `lib/services/backup_service.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
+| **软件在线更新与检查** | 接入 GitHub Releases API、`+build`/`-prerelease` 语义版本对比、错误脱敏与镜像/官方链接剪贴板复制 | `lib/services/update_service.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
+| **全天候运行日志与诊断** | 内存日志记录、闪存防抖写入持久化、级别过滤（`ALL`/`ERROR`/`WARN`/`SYNC`/`SQL`）与一键导出 | `lib/core/utils/app_logger.dart`<br>`lib/ui/screens/settings/settings_screen.dart` |
+| **全角色与天梯段位常量** | 全角色枚举与名称、卡普空数字 ID 映射、全段位（新手/生铁 1–5/青铜 1–5 至大师/传奇）积分等级划分 | `lib/core/constants/characters.dart`<br>`lib/core/constants/ranks.dart` |
 
 ---
 
@@ -160,20 +148,16 @@ lib/
    - 通过 `BuildContext.themeColors` 语法糖，全应用任何 Widget 均以 `colors.bgCard`、`colors.textPrimary` 的形式声明式获取当前主题色彩；
    - 切换主题时，全树自适应重绘，无任何卡顿或颜色残留。
 3. **液态玻璃拟态 `LiquidGlassContainer` (`lib/core/theme/liquid_glass_container.dart`)**：
-   - 底部 Dock 栏统一采用 `BackdropFilter(filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16))` 毛玻璃效果，外加半透明白内衬与极细高光边框，完美适配全面屏手势横条。
+   - 底部 Dock 栏统一采用 `BackdropFilter(filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24))` 毛玻璃效果，外加半透明白内衬与极细高光边框，完美适配全面屏手势横条。
 
-### 3.5 移动端真机 Asset Bundle 双轨加载架构 (`FrameDataDatabase`)
+### 3.5 对策心得笔记持久化与闭环入口 (`NotesService`)
 
-在真机打包环境（Android APK / iOS IPA）中，静态资产（如 `assets/data/sf6_framedata.json`）封装在只读安装包内部虚拟文件系统中，`dart:io` 的 `File` 无法直接通过相对路径访问。
-
-为此项目设计了**双轨安全加载架构**：
-1. **主轨（真机运行）**：
-   - 应用引导阶段（`main.dart` 中 `WidgetsFlutterBinding.ensureInitialized()` 后）立即调用 `await FrameDataDatabase.init();`；
-   - 底层使用 Flutter 原生 `rootBundle.loadString('assets/data/sf6_framedata.json')` 异步加载并反序列化，写入内存缓存 `_cachedJsonMoves`；
-   - 32 位角色的招式表和普通拳脚在进入页面前已全部预热就绪，0ms 秒开。
-2. **副轨（单元测试与降级）**：
-   - `_ensureJsonLoaded()` 内部保留 `File('assets/data/sf6_framedata.json')` 探测逻辑；
-   - 在开发机执行不需要启动 Flutter 引擎的纯 Dart / Flutter 单元测试时，无缝降级为本地文件同步读取，保证全量测试 100% 畅通。
+`NotesService` 通过 SQLite `player_notes` 表持久化存储用户针对特定对手或角色的对策笔记，并与战绩库及玩家主页全面打通：
+1. **一次性示例初始化 (`_seededPrefKey`)**：
+   - 通过 `SharedPreferences` 标志位 `'sf6_master_notes_seeded_v1'` 仅在首次空库时写入默认角色对策笔记，用户删除笔记后不会再次强制回填。
+2. **多通道检索与增删改查**：
+   - `BattleLogScreen` 顶栏提供「对战笔记管理」弹窗 Sheet（支持分类筛选、关键词搜索、新建/编辑/确认删除），单局战绩卡片可快速按对手 `shortId` 添加对策笔记；
+   - `PlayerProfileScreen` 通过 `NotesService.getNotesMatching` 展示当前对手及主力角色的对策笔记并支持直接增删改查。
 
 ---
 
@@ -182,22 +166,22 @@ lib/
 ### 4.1 SQLite 核心表结构 (`database_helper.dart`)
 - **`battle_records` (无限战绩库)**：
   - `id`: 本地自增或唯一标识
-  - `replay_code`: 卡普空对战录像代码（可为空，具备唯一索引）
-  - `player_character_id` / `opponent_character_id`: 双方角色标识
-  - `player_score` / `opponent_score`: 双方胜局比分
-  - `is_win`: 胜负布尔值 (1/0)
-  - `player_lp` / `player_mr` / `player_mr_change`: 积分与变动
-  - `battle_type`: 模式分类（`ranked`, `casual`, `customRoom`, `battleHub`）
-  - `played_at`: 对战时间戳（毫秒存储）
-  - `rounds_json`: 各小局终结类型（CA、SA、普通、满血超杀等）
-- **`official_matchups` (全生涯克制统计)**：
+  - `replayCode`: 卡普空对战录像代码（具备唯一去重逻辑）
+  - `playerCharacterId` / `opponentCharacterId`: 双方角色标识（保留 `sagat` 与 `arjun` 独立存储）
+  - `playerScore` / `opponentScore`: 双方胜局比分
+  - `isWin`: 胜负布尔值 (1/0)
+  - `playerCurrentLp` / `playerCurrentMr` / `playerMrChange`: 积分与变动
+  - `battleType`: 模式分类（`ranked`, `casual`, `customRoom`, `battleHub`）
+  - `playedAt`: 对战时间戳
+  - `roundsJson`: 各小局终结类型（`jsonEncode`/`jsonDecode` 安全序列化）
+- **`official_rival_matchups` (全生涯克制统计)**：
   - 存储官方计算的全生涯对各对手胜负场次缓存。
 - **`player_notes` (对策心得笔记)**：
-  - 支持按对手 Fighter ID、Short ID 或角色绑定实战技巧。
+  - 支持按对手 `shortId`、`fighterId` 或角色 ID 绑定实战技巧。
 
 ### 4.2 本地持久化 (`secure_storage.dart`)
 - 用户配置：偏好设置、最近检查更新日期、上一次查看的更新公告版本。
-- 缓存数据：雷达能力六维图缓存、各模式游戏时长 JSON (`sf6_playtime_{shortId}`)、关注好友 Short ID 列表。
+- 缓存数据：6 类个人缓存（`sf6_radar_{shortId}_{platform}`、`sf6_usages_{shortId}_{platform}`、`sf6_playtime_{shortId}_{platform}`、`sf6_friends_{shortId}_{platform}`、`sf6_clubs_{shortId}_{platform}`、`sf6_club_name_{shortId}_{platform}`）优先按 `${shortId}_${platform}` 隔离读写，并保留对旧版单 `shortId` 键的只读回退兜底；关注好友列表按 `ownerShortId` 隔离。
 
 ---
 
@@ -315,8 +299,8 @@ lib/
     - 大师（Master）角色自动采用 MR 刻度并标出 `1500 MR` 基准虚线；
     - 非大师角色自适应动态 LP 区间；
     - 绝无机械人工假定公式，每一个拐点均 100% 提取自卡普空官方原生战报数据（`playerCurrentMr` / `playerCurrentLp` / `playerMrChange` / `playerLpChange`），完全忠实还原跨段越级等动态分差结算。
-  - 性能与交互：大数据（>80 场）采用极值保留降采样，确保 60 FPS 满帧；支持手势触摸 Tooltip 气泡（显示对手、胜负、得分变动与具体时间）；支持横向多角色排位胶囊一键切换；下拉刷新与同步引擎全量联动无感重绘。
-- **工具箱默认主玩角色自适应决策链 (`tools_screen.dart` & `frame_data_service.dart`)**：
+  - 交互与排版：`RankedScoreChartCard` 直接按所选时间跨度切片绘制全量折线点，当点数 `> 25` 时自动隐藏圆点以保持视觉清晰；支持手势触摸 Tooltip 气泡（显示对手、胜负、得分变动与具体时间）；支持横向多角色排位胶囊一键切换；下拉刷新与同步引擎全量联动无感重绘。
+- **（已退役历史模块）工具箱默认主玩角色自适应决策链（原 `tools/` 与 `frame_data_service.dart` 已于 v1.2.8 M3 精简移除）**：
   - 根治写死 Bug：废除硬编码的 `'elena'` 或 `'luke'`，构建「活跃平台主玩角色 (`activePlatform.mainCharId`) $\to$ 本地战绩主玩角色 (`userProfile.mainCharacterId`) $\to$ 官方看板角色 `'ryu'`」三级优先级决策链。
   - 多账号无缝联动：在账号切换或同步完成后，工具箱默认角色自适应感知并更新。
 - **帧数数据库非官方假角色清洗与独立真实普通技重构 (`frame_data_database.dart`)**：
@@ -459,6 +443,20 @@ lib/
   - 编译并部署测试版本 `sf6_assistant_v1.2.5c.apk`。
 
 
+### v1.2.9 (build 2900) - 多账号/多平台无感切换、角色与数据诚实度治理及免卸载覆盖发布
+- **多账号/多平台无感切换增强（M2 & M4）**：
+  - `CapcomSyncEngine` 独立 CookieJar 隔离与 `hasAccountSwitched()` 写前防串号校验、`AuthService` 同 Capcom ID / Short ID 账号合并与 `SocialService`/`StatsService`/`HomeScreen` 切号刷新；
+  - `Sf6App._onAuthChanged` 支持切号/切平台后先秒出本地缓存、再按 `identityKey` ~15s 防抖冷却自动触发静默后台同步（无 Cookie 静默跳过、过期会话温和非阻塞提示、同步中切号安全丢弃过期写入且不阻塞新身份）；
+  - `StorageService` 6 类个人缓存升级为 `${shortId}_${platform}` 隔离读写与旧版单 `shortId` 只读回退兜底；
+  - `PlatformProfile` 支持可选 `cookieSession`（优先平台、回退主账号），设置页新增「+ 绑定/关联其他平台档案」交互入口，`BackupService` 双层脱敏并兼容新旧 `accountCaches`；
+  - `AppLogger.sanitizeMessage` 补齐 JSON 双/单引号键值脱敏，`StorageService` 替换残留 `print` 为 `AppLogger.instance.warn`。
+- **32 全角色映射/头像纠偏与数据诚实度治理（M3）**：
+  - 修正 `characters.dart` 中 `arjun`/`yasmine`/`sagat` 等映射并新增 `unknown` 隔离哨兵，彻底移除破坏性 `sagat -> arjun` 历史战绩改写，对齐全量 32 张 `300x300` PNG 头像；
+  - 废除 `RadarStats` 虚假 `70.0` 默认分值及 `45.0` 保底夹逼，移除无效 `useMockDataIfOffline` 开关，修复 `BattleType` / `BattleRecord.roundsJson` / `Sf6Rank` 精度，移除不可达 `tools/` 遗留模块与冗余资产，修复含 `AnnouncementDialog` 在内的全量 `320x700` 窄屏溢出。
+- **全量测试与免卸载覆盖发布**：
+  - `flutter analyze --no-pub` 0 错误 / 0 警告，全量自动化测试扩展至 **182 项用例 100% 通过**；
+  - 原正式签名 `android/app/sf6_release.jks` 构建产出 Release 安装包 `dist/apk/SF6_Assistant_v1.2.9_arm64-v8a.apk` (`25.92 MiB / 27.18 MB`，27,182,668 字节，`versionCode=2900 > 2800`)，经 `aapt2` 与 `apksigner` 校验与 v1.2.8 包名及证书 SHA-256 完全一致，支持免卸载直接覆盖升级。
+
 ### v1.2.8 (build 2800) - 模块化色彩包重构与暖纸美学正式发布
 - **色彩与字体全面模块化 (ThemePack 系统)**：
   - 新增 `lib/core/theme/theme_pack.dart`，抽象 `ThemePack` 并派生 `ClaudeWarmThemePack` 与 `EsportsDarkThemePack`；
@@ -466,7 +464,6 @@ lib/
   - 彻底重构设置页、首页卡片管理、个人主页、战绩展开项、走势图 Tooltip 浮窗等 18 个核心文件，杜绝浅色模式下的黑底卡片与白底白字失配；
   - 默认主题锁定为【暖纸美学】，设置页主题选项加粗加重排版。
 - **全量测试与构建发布**：
-  - 全量自动化测试扩展至 **213 项用例 100% 通过**；
   - 产出 Release 安装包 `dist/apk/SF6_Assistant_v1.2.8_arm64-v8a.apk` (27.96 MB)。
 
 ### v1.2.7.6 (build 2706) - 浅色模式全卡片审查与RankBadge重构
@@ -573,7 +570,7 @@ lib/
 
 ### 1. 侧载部署技术原理与架构支持
 - **原生工程配置适配**：
-  - 应用 Bundle ID：`com.sf6.tracker`；显示名称：`街霸6助手` (`CFBundleDisplayName`)；
+  - 应用 Bundle ID：`com.sf6tracker.sf6Tracker`；显示名称：`街霸6助手` (`CFBundleDisplayName`)；
   - 权限声明：`NSPhotoLibraryAddUsageDescription`（保存战绩海报长图到系统相册）；
   - 网络策略：`NSAppTransportSecurity` 开启 `NSAllowsArbitraryLoads`，确保跨域直连 Capcom Buckler's Boot Camp 数据接口与海外镜像；
   - 高刷支持：开启 `CADisableMinimumFrameDurationOnPhone`，原生支持 iPhone 13 Pro 及后续机型 120Hz ProMotion 超流畅刷新率；
@@ -627,7 +624,7 @@ lib/
   - 绝不需要先卸载应用！
   - 手机重新连接电脑，在 Sideloadly 或爱思助手中对最新版本的 IPA 执行相同的签名覆盖安装；
 - **数据保留保障**：
-  - 应用的历史战绩数据库（`sf6_tracker.db` SQLite 数据库）、对策笔记（`notes.json`）、自定义首页卡片设置（`HomeCardConfig`）均存储于 iOS 应用沙盒的 `Documents` 目录下；
+  - 应用的历史战绩数据库与对策笔记表（`sf6_tracker.db` SQLite 数据库内的 `battle_records` 与 `player_notes`）、自定义首页卡片设置（`HomeCardConfig`）均存储于 iOS 应用沙盒的 `Documents` / 偏好存储目录下；
   - 覆盖安装时应用沙盒数据**100% 完整保留，绝对不会丢失任何历史记录**。
 
 ### 5. 常见运维与排查 FAQ

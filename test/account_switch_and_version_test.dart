@@ -1,12 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
 import 'package:sf6_tracker/services/update_service.dart';
+import 'support/version_consistency_helper.dart';
 
 void main() {
   group('Version and Account Switch Tests', () {
-    test('Current app version is v1.2.7.0 or v1.2.7.1', () {
-      expect(AppLogger.currentAppVersion.startsWith('v1.2.7') || AppLogger.currentAppVersion.startsWith('v1.2.8'), isTrue);
+    test('Current app version metadata stays synchronized across pubspec, AppLogger, and local.properties', () {
+      expectDynamicVersionConsistency(minBuildNumber: 2700);
     });
 
     test('UpdateService compares multi-segment test versions correctly', () {

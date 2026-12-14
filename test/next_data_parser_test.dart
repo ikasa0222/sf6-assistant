@@ -349,5 +349,244 @@ void main() {
       expect(pt.customRoomMatches, equals(85));
       expect(pt.battleHubMatches, equals(340));
     });
+
+    test('parseCharacterUsagesFromPlay skips all sentinel IDs and merges win_rates/characters', () {
+      final mockPlayData = {
+        'props': {
+          'pageProps': {
+            'play': {
+              'character_league_infos': [
+                {'character_id': '0', 'league_point': 99999, 'play_count': 500},
+                {'character_id': 'cha', 'league_point': 88888, 'play_count': 400},
+                {'character_id': 'character', 'league_point': 77777, 'play_count': 300},
+                {'character_id': 'all', 'league_point': 66666, 'play_count': 200},
+                {'character_id': 'total', 'league_point': 55555, 'play_count': 100},
+                {'character_id': 'summary', 'league_point': 44444, 'play_count': 90},
+                {'character_id': 253, 'league_point': 33333, 'play_count': 80},
+                {'character_id': 254, 'league_point': 22222, 'play_count': 70},
+                {'character_id': 255, 'league_point': 11111, 'play_count': 60},
+                {'character_id': 'random', 'league_point': 10000, 'play_count': 50},
+                {'character_id': 'rand', 'league_point': 9000, 'play_count': 40},
+                {'character_id': 'unknown', 'league_point': 8000, 'play_count': 30},
+                {'character_id': '', 'league_point': 7000, 'play_count': 20},
+                {
+                  'character_id': 1,
+                  'league_info': {'league_point': 19500, 'master_rating': 0},
+                },
+              ],
+              'character_win_rates': [
+                {'character_id': 254, 'play_count': 99, 'win_count': 50},
+                {'character_id': 'unknown', 'play_count': 88, 'win_count': 40},
+                {'character_id': 1, 'play_count': 100, 'win_count': 60, 'win_rate': 60.0},
+              ],
+            },
+          },
+        },
+      };
+
+      final usages = NextDataParser.parseCharacterUsagesFromPlay(mockPlayData);
+      expect(usages.length, equals(1));
+      expect(usages.first.characterId, equals('ryu'));
+      expect(usages.first.lp, equals(19500));
+      expect(usages.first.matches, equals(100));
+      expect(usages.first.wins, equals(60));
+      expect(usages.first.winRate, equals(60.0));
+
+      // Also supports 'characters' fallback key when character_win_rates is absent
+      final fallbackData = {
+        'props': {
+          'pageProps': {
+            'play': {
+              'characters': [
+                {'character_id': 254, 'play_count': 10, 'win_count': 5},
+                {'character_id': 10, 'play_count': 25, 'win_count': 15},
+              ],
+            },
+          },
+        },
+      };
+      final fallbackUsages = NextDataParser.parseCharacterUsagesFromPlay(fallbackData);
+      expect(fallbackUsages.length, equals(1));
+      expect(fallbackUsages.first.characterId, equals('ken'));
+      expect(fallbackUsages.first.matches, equals(25));
+    });
+
+    test('parseOfficialRivalMatchups maps 253/all to all and excludes sentinel rival/player IDs', () {
+      final mockMatchups = {
+        'props': {
+          'pageProps': {
+            'play': {
+              'character_win_rates_by_rival_character': [
+                {
+                  'character_id': 253,
+                  'rival_character_win_rates': [
+                    {'rival_character_id': 254, 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': 255, 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': 'random', 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': '0', 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': 'cha', 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': 'unknown', 'battle_count': 10, 'win_count': 5},
+                    {'rival_character_id': 10, 'battle_count': 20, 'win_count': 12},
+                  ],
+                },
+                {
+                  'character_id': 254,
+                  'rival_character_win_rates': [
+                    {'rival_character_id': 1, 'battle_count': 10, 'win_count': 5},
+                  ],
+                },
+                {
+                  'character_id': 'unknown',
+                  'rival_character_win_rates': [
+                    {'rival_character_id': 1, 'battle_count': 10, 'win_count': 5},
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      };
+
+      final parsed = NextDataParser.parseOfficialRivalMatchups(mockMatchups);
+      expect(parsed.keys.toList(), equals(['all']));
+      expect(parsed['all']!.length, equals(1));
+      expect(parsed['all']!.first.characterId, equals('ken'));
+      expect(parsed['all']!.first.totalMatches, equals(20));
+      expect(parsed['all']!.first.wins, equals(12));
+    });
+
+    test('resolveReplayDedupKey is index-independent and matches parseBattleLog fallback id', () {
+      final itemNoReplayId = <String, dynamic>{
+        'uploaded_at': 1700000123,
+        'battle_type': 1,
+        'winner_side': 1,
+        'player1_info': {
+          'short_id': '1111111111',
+          'fighter_id': 'P1',
+          'character_id': 1,
+          'round_results': [1, 1],
+        },
+        'player2_info': {
+          'short_id': '2222222222',
+          'fighter_id': 'P2',
+          'character_id': 10,
+          'round_results': [0, 0],
+        },
+      };
+      final itemWithReplayId = <String, dynamic>{
+        'replay_id': 'RPL_ABC_99',
+        'uploaded_at': 1700000200,
+        'battle_type': 1,
+        'winner_side': 1,
+        'player1_info': {
+          'short_id': '1111111111',
+          'fighter_id': 'P1',
+          'character_id': 1,
+          'round_results': [1, 1],
+        },
+        'player2_info': {
+          'short_id': '3333333333',
+          'fighter_id': 'P3',
+          'character_id': 2,
+          'round_results': [0, 0],
+        },
+      };
+
+      final keyAtZero = NextDataParser.resolveReplayDedupKey(itemNoReplayId);
+      expect(keyAtZero, equals('match_1700000123000_1111111111_2222222222'));
+
+      final recordsFirst = NextDataParser.parseBattleLog(
+        {
+          'props': {
+            'pageProps': {
+              'replay_list': [itemNoReplayId],
+            },
+          },
+        },
+        userShortId: '1111111111',
+        platform: 'steam',
+      );
+      final recordsSecond = NextDataParser.parseBattleLog(
+        {
+          'props': {
+            'pageProps': {
+              'replay_list': [itemWithReplayId, itemNoReplayId],
+            },
+          },
+        },
+        userShortId: '1111111111',
+        platform: 'steam',
+      );
+
+      expect(recordsFirst.single.id, equals(keyAtZero));
+      expect(recordsSecond[0].id, equals('RPL_ABC_99'));
+      expect(recordsSecond[1].id, equals(keyAtZero));
+    });
+
+    test('resolveReplayDedupKey is deterministic without timestamps across repeated calls and parseBattleLog', () async {
+      final itemNoTime = <String, dynamic>{
+        'battle_type': 1,
+        'winner_side': 1,
+        'player1_info': {
+          'short_id': '1111111111',
+          'fighter_id': 'P1',
+          'character_id': 1,
+          'round_results': [1, 1],
+        },
+        'player2_info': {
+          'short_id': '2222222222',
+          'fighter_id': 'P2',
+          'character_id': 10,
+          'round_results': [0, 1, 0],
+        },
+      };
+
+      final keyFirst = NextDataParser.resolveReplayDedupKey(itemNoTime);
+      await Future.delayed(const Duration(milliseconds: 15));
+      final keySecond = NextDataParser.resolveReplayDedupKey(itemNoTime);
+
+      expect(keyFirst, equals('match_0_1111111111_2222222222_1_10_2_1'));
+      expect(keySecond, equals(keyFirst));
+
+      final records = NextDataParser.parseBattleLog(
+        {
+          'props': {
+            'pageProps': {
+              'replay_list': [itemNoTime],
+            },
+          },
+        },
+        userShortId: '1111111111',
+        platform: 'steam',
+      );
+      expect(records.single.id, equals(keyFirst));
+
+      // Changing character or score yields a distinct deterministic key
+      final itemDiffScore = <String, dynamic>{
+        ...itemNoTime,
+        'player2_info': {
+          'short_id': '2222222222',
+          'fighter_id': 'P2',
+          'character_id': 10,
+          'round_results': [0, 0],
+        },
+      };
+      expect(
+        NextDataParser.resolveReplayDedupKey(itemDiffScore),
+        equals('match_0_1111111111_2222222222_1_10_2_0'),
+      );
+    });
+
+    test('extractNextDataFromHtml, extractBattleStatsMap, toInt, and toDouble behave safely', () {
+      const html = '<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"play":{"battle_stats":{"drive_impact":0.5}}}}}</script></html>';
+      final extracted = NextDataParser.extractNextDataFromHtml(html);
+      expect(extracted, isNotNull);
+      final stats = NextDataParser.extractBattleStatsMap(extracted!);
+      expect(stats['drive_impact'], equals(0.5));
+      expect(NextDataParser.toInt('42'), equals(42));
+      expect(NextDataParser.toInt(null, 7), equals(7));
+      expect(NextDataParser.toDouble('12.5'), equals(12.5));
+      expect(NextDataParser.toDouble('bad', 1.5), equals(1.5));
+    });
   });
 }

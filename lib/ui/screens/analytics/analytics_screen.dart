@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
 import 'package:sf6_tracker/models/battle_record.dart';
@@ -591,6 +590,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     Expanded(
                       child: Text(
                         char.nameZh,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: colors.textPrimary,
                           fontSize: 12,
@@ -599,9 +600,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         ),
                       ),
                     ),
-                    Text(
-                      '${stat.winRate.toStringAsFixed(0)}% (${stat.totalMatches}场)',
-                      style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '${stat.winRate.toStringAsFixed(0)}% (${stat.totalMatches}场)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11),
+                      ),
                     ),
                   ],
                 ),
@@ -633,16 +639,20 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          '${char.nameZh} (${char.nameEn})',
-                          style: TextStyle(
-                            color: colors.textPrimary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                            fontFamily: colors.titleFontFamily,
+                        Expanded(
+                          child: Text(
+                            '${char.nameZh} (${char.nameEn})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              fontFamily: colors.titleFontFamily,
+                            ),
                           ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         Text(
                           '${item.winRate.toStringAsFixed(1)}%',
                           style: TextStyle(
@@ -674,31 +684,47 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Text('近 5 场走势: ', style: TextStyle(color: colors.textSecondary, fontSize: 10)),
-                ...item.recentForm.map((isWin) {
-                  return Container(
-                    margin: const EdgeInsets.only(left: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: isWin ? colors.accentTertiary : colors.accentError,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: const Text(
-                      'W',
-                      style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900),
-                    ),
-                  );
-                }),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: colors.bgSecondary,
-                    borderRadius: BorderRadius.circular(4),
+                Expanded(
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('近 5 场走势: ', style: TextStyle(color: colors.textSecondary, fontSize: 10)),
+                      ...item.recentForm.map((isWin) {
+                        final badgeBg = isWin ? colors.accentTertiary : colors.accentError;
+                        final badgeFg = badgeBg.computeLuminance() > 0.179
+                            ? Colors.black
+                            : Colors.white;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            isWin ? 'W' : 'L',
+                            style: TextStyle(color: badgeFg, fontSize: 9, fontWeight: FontWeight.w900),
+                          ),
+                        );
+                      }),
+                    ],
                   ),
-                  child: Text(
-                    char.archetype,
-                    style: TextStyle(color: colors.accentPrimary, fontSize: 10, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colors.bgSecondary,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      char.archetype,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: colors.accentPrimary, fontSize: 10, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ),
               ],
@@ -785,12 +811,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   children: [
                     Icon(Icons.public, size: 14, color: useOfficial ? colors.accentPrimary : colors.textSecondary),
                     const SizedBox(width: 6),
-                    Text(
-                      '全部对局 (全生涯)',
-                      style: TextStyle(
-                        color: useOfficial ? colors.accentPrimary : colors.textSecondary,
-                        fontWeight: useOfficial ? FontWeight.bold : FontWeight.normal,
-                        fontSize: 12,
+                    Flexible(
+                      child: Text(
+                        '全部对局 (全生涯)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: useOfficial ? colors.accentPrimary : colors.textSecondary,
+                          fontWeight: useOfficial ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 12,
+                        ),
                       ),
                     ),
                   ],
@@ -819,12 +849,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   children: [
                     Icon(Icons.history, size: 14, color: !useOfficial ? colors.accentSecondary : colors.textSecondary),
                     const SizedBox(width: 6),
-                    Text(
-                      '近100场对局',
-                      style: TextStyle(
-                        color: !useOfficial ? colors.accentSecondary : colors.textSecondary,
-                        fontWeight: !useOfficial ? FontWeight.bold : FontWeight.normal,
-                        fontSize: 12,
+                    Flexible(
+                      child: Text(
+                        '近100场对局',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: !useOfficial ? colors.accentSecondary : colors.textSecondary,
+                          fontWeight: !useOfficial ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 12,
+                        ),
                       ),
                     ),
                   ],

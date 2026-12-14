@@ -23,9 +23,36 @@ class BattleLogService extends ChangeNotifier {
   bool get isBackgroundSyncing => _isBackgroundSyncing;
   UserProfile? get userProfile => _userProfile;
 
+  void clear() {
+    _records = [];
+    _userProfile = null;
+    _isLoading = false;
+    _isBackgroundSyncing = false;
+    notifyListeners();
+  }
+
   void setSyncing(bool val) {
     _isBackgroundSyncing = val;
     notifyListeners();
+  }
+
+  Future<SyncResult> performBackgroundSyncWithResult({
+    required AuthService authService,
+    StatsService? statsService,
+    SocialService? socialService,
+  }) async {
+    if (_isBackgroundSyncing || CapcomSyncEngine.isSyncing) {
+      return const SyncResult(
+        success: false,
+        message: '正在自动更新数据中，请稍候...',
+      );
+    }
+    return await CapcomSyncEngine.performFullSync(
+      authService: authService,
+      battleLogService: this,
+      statsService: statsService,
+      socialService: socialService,
+    );
   }
 
   Future<bool> performBackgroundSync({
@@ -33,10 +60,8 @@ class BattleLogService extends ChangeNotifier {
     StatsService? statsService,
     SocialService? socialService,
   }) async {
-    if (_isBackgroundSyncing) return false;
-    final res = await CapcomSyncEngine.performFullSync(
+    final res = await performBackgroundSyncWithResult(
       authService: authService,
-      battleLogService: this,
       statsService: statsService,
       socialService: socialService,
     );
@@ -60,6 +85,11 @@ class BattleLogService extends ChangeNotifier {
     BattleType? filterType,
     bool forceSync = false,
   }) async {
+    if (shortId.trim().isEmpty) {
+      clear();
+      return;
+    }
+
     _isLoading = true;
     notifyListeners();
 
@@ -70,8 +100,8 @@ class BattleLogService extends ChangeNotifier {
       limit: 5000,
     );
 
-    final savedRadar = await StorageService.instance.getRadarStatsJson(shortId);
-    final radarStats = savedRadar != null ? RadarStats.fromJson(savedRadar) : RadarStats.defaultStats();
+    final savedRadar = await StorageService.instance.getRadarStatsJson(shortId, platform: platform);
+    final radarStats = savedRadar != null ? RadarStats.fromJson(savedRadar) : const RadarStats.empty();
 
     // Persist or restore characterUsages from local storage
     List<CharacterUsage> resolvedUsages = [];
@@ -80,9 +110,10 @@ class BattleLogService extends ChangeNotifier {
       await StorageService.instance.saveCharacterUsagesJson(
         shortId,
         resolvedUsages.map((u) => u.toJson()).toList(),
+        platform: platform,
       );
     } else {
-      final savedUsagesJson = await StorageService.instance.getCharacterUsagesJson(shortId);
+      final savedUsagesJson = await StorageService.instance.getCharacterUsagesJson(shortId, platform: platform);
       if (savedUsagesJson.isNotEmpty) {
         resolvedUsages = savedUsagesJson
             .map((e) => CharacterUsage.fromJson(e))
@@ -215,7 +246,7 @@ class BattleLogService extends ChangeNotifier {
       currentStreak: currentStreak,
       maxStreak: maxStreak > 0 ? maxStreak : currentStreak,
       characterUsages: filteredUsages,
-      radarStats: radarStats ?? RadarStats.defaultStats(),
+      radarStats: radarStats ?? const RadarStats.empty(),
       updatedAt: DateTime.now(),
     );
   }

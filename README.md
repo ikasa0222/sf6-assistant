@@ -1,18 +1,14 @@
 # 街霸6助手 (SF6 Assistant)
 
 <p align="center">
-  <img src="assets/icon/icon.png" width="100" height="100" alt="SF6 Assistant Icon" />
-</p>
-
-<p align="center">
-  <b>专为《街头霸王6》（Street Fighter 6）格斗玩家打造的本地战绩管理、对策复盘、权威帧数与进阶数据分析工具。</b>
+  <b>专为《街头霸王6》（Street Fighter 6）格斗玩家打造的本地战绩管理、对策复盘、社交圈查询与进阶数据分析工具。</b>
 </p>
 
 <p align="center">
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter" alt="Flutter"></a>
   <a href="https://android.com"><img src="https://img.shields.io/badge/Android-5.0%2B-3DDC84?logo=android" alt="Android"></a>
-  <a href="https://github.com/OldSea/SF6_Assistant/releases"><img src="https://img.shields.io/badge/Release-v1.2.8-FF9800?logo=github" alt="Version"></a>
-  <a href="test/"><img src="https://img.shields.io/badge/Tests-213%20Passed-4CAF50?logo=checkmarx" alt="Tests"></a>
+  <a href="https://github.com/ikasa0222/sf6-assistant/releases"><img src="https://img.shields.io/badge/Release-v1.2.9-FF9800?logo=github" alt="Version"></a>
+  <a href="test/"><img src="https://img.shields.io/badge/Tests-182%20Passed-4CAF50?logo=checkmarx" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
 </p>
 
@@ -23,11 +19,11 @@
 玩《街霸6》的格斗玩家日常几乎都会遇到以下痛点：
 
 1. **官方 100 场限制与复盘断流**：卡普空官方网站（Buckler's Boot Camp）仅保留最近的 100 场对局。排位打得稍多一点，几周甚至几天前的录像和关键对局就被顶替清除了。想复盘自己由钻入魔的心路历程、或者查找曾经被某个特定对手击败的对局根本无从查起。
-2. **手机端查阅繁琐与网络迟滞**：官方网页端在手机浏览器排版拥挤，查帧数、看好友状态、看战队积分每次都需要漫长翻找与重新授权，体验极差。
-3. **缺乏顺手的离线中文帧数与变种工具**：实战中遇到打不明白的必杀技，想立刻搞清楚轻/中/重/OD四个版本的具体发生帧、被防差以及有无无敌判定，手头没有兼备 100% 离线、中文对照与变种区分的权威工具。
+2. **手机端查阅繁琐与网络迟滞**：官方网页端在手机浏览器排版拥挤，看战绩、查好友状态、看战队积分每次都需要漫长翻找与重新授权，体验极差。
+3. **对局对策笔记分散难管理**：遇到难缠的对手或特定角色打法，需要随手记录针对性破局心得，并在战绩列表与对手资料页随时检索与增删改查。
 4. **对战录像代码使用门槛高**：想去游戏里观看某个对手的录像，缺乏一键复制和游戏内检索的直观指引。
 
-**街霸6助手**正是为此而生——采用**本地优先（Local-First）**架构，把官方数据直接抓取到手机本地 SQLite 数据库永久持久化，**突破官方 100 场限制**，提供 32 全角色权威离线帧数库、实用连招指南、全新「暖纸美学」x「液态玻璃」视觉系统、排位走势图表与首页卡片拖拽自定义，所有数据与对策心得完全掌控在玩家自己手中。
+**街霸6助手**正是为此而生——采用**本地优先（Local-First）**架构，把官方数据直接抓取到手机本地 SQLite 数据库永久持久化，**突破官方 100 场限制**，提供 32 全角色头像与映射精准识别、对策心得笔记管理、全新「暖纸美学」x「液态玻璃」视觉系统、排位走势图表与首页卡片拖拽自定义，所有数据与对策心得完全掌控在玩家自己手中。
 
 ---
 
@@ -46,71 +42,55 @@
   - **主玩角色即时联动**：主玩角色切换后折线图自适应跟随；若当前主玩角色排位场次 $<2$ 场，自动展示赛博风格友好占位面板引导（*“【角色名】暂无排位赛记录，进行 2 场以上排位赛即可生成走势图”*）；
   - **官方段位色彩刻度**：Y 轴刻度数字根据当前分数段位（大师明金、钻石青蓝、白金青绿等）动态赋予专属配色。
 - **首页 7 大核心卡片显隐与拖拽排序自定义**：
-  - 在【设置 -> 首页卡片管理】中通过 `ReorderableListView` 支持手指拖拽自由重排 7 大卡片（玩家主页资料、排位走势、角色天梯榜、近期对局状态、最爱角色与时长、快速统计、能力雷达）；
-  - 支持 `Switch` 单独开启或隐藏卡片，`hero` 玩家资料卡片强制常驻锁定，支持一键「恢复默认设置」。
+  - 在【设置 -> 首页卡片管理】中通过 `ReorderableListView` 支持手指拖拽自由重排 7 大卡片（玩家主页资料、排位走势、角色天梯榜、近期对局状态、最爱角色与时长、快速统计、五维能力雷达）；
+  - 支持 `Switch` 单独开启或隐藏卡片，`hero` 玩家资料卡片强制常驻锁定，支持一键「恢复默认设置」，返回首页即时同步刷新；
+  - 五维能力评估基于官方实战统计诚实渲染，未同步数据时清晰提示空状态，不伪造任何默认分值。
 
 ### 3. 全新双核心视觉系统与模块化色彩包 (Design & Theming)
 - **「暖纸美学」默认视觉主题 (Claude Warm Paper)**：
-  - **核心基调**：汲取 Anthropic Claude 典雅书籍扉页质感，全域采用 `#FAF7F2` 温暖羊皮纸底色与 `#FFFFFF` 象牙白立体卡片，搭配极细暖奶油边框 (`#F0EEE6`) 与 `#1E1D1B` 深碳素高对比黑墨文字，彻底杜绝冷调科技灰与发虚白字；
+  - **核心基调**：汲取 Anthropic Claude 典雅书籍扉页质感，全域采用 `#FAF7F2` 温暖羊皮纸底色与 `#FFFFFF` 象牙白立体卡片，搭配极细暖奶油边框 (`#E5DFC9`) 与 `#1E1D1B` 深碳素高对比黑墨文字，彻底杜绝冷调科技灰与发虚白字；
   - **莫奈动态流动背景 (`MonetAmbientCanvas`)**：页面底层铺设固定动态画布，内含低饱和度柔和光球轻微呼吸漫游，营造莫奈印象派油画般的通透流动质感；
-  - **苹果 iOS 液态玻璃拟态 (`LiquidGlassContainer`)**：底部一级导航升级为悬浮毛玻璃胶囊 Dock 栏 (`backdrop_filter: blur(16px)` + 半透明内衬与立体微倒角)，全面适配全面屏手势横条与安全边界；
+  - **苹果 iOS 液态玻璃拟态 (`LiquidGlassContainer`)**：底部一级导航升级为悬浮毛玻璃胶囊 Dock 栏 (`backdrop_filter: blur(24px)` + 半透明内衬与立体微倒角)，全面适配全面屏手势横条与安全边界；
 - **「电竞朋克」暗黑主题 (Esports Dark)**：
   - 维持 `#0D0E12` 战术暗黑底色、`#1E212B` 科技卡片与 `#00E5FF` 赛博霓虹青色高亮，同样配备专属暗黑液态玻璃 Dock 栏；
 - **模块化色彩包架构 (`ThemePack`)**：
   - 架构全面解耦，通过 `ClaudeWarmThemePack` 与 `EsportsDarkThemePack` 独立色彩包向全域 UI 分发色彩令牌 (`context.themeColors`)，彻底消除硬编码常数，支持设置页一键无感热切换。
 
-### 4. 32 全角色权威官方帧数表与四版本变种 (Frame Data)
-- **32 全角色完备阵容**：收录卡普空官方、FAT、Supercombo 权威数据源，完整支持包含 **阿俊 (Arjun)、沙加特 (Sagat)、C. 毒蛇 (C.Viper)、亚历克斯 (Alex)、英格丽德 (Ingrid)、亚斯敏 (Yasmine)** 在内的 32 位全量角色，每角色配备 50+ 真实招式。
-- **真机双轨资产加载架构**：采用 `rootBundle.loadString` + `FrameDataDatabase.init()` 启动预热，搭配 `File` 单元测试降级兼容，彻底根治移动端非隆角色普通技白板缺陷。
-- **阿俊 (Arjun) 官方权威数据全面对齐**：对齐 Supercombo Wiki 最新参数（5LP 4F/+1F、2MK 8F/-2F、呼吸之环 236K、神柱 214K、未防御灰血投 63214K、SA1/SA2/SA3 权威发生与指令），修复战绩库 Capcom ID 34/35 历史数据错标沙加特的问题。
-- **必杀技轻/中/重/OD真实四版本独立重构**：
-  - 彻底根除虚假数学估算，建立 `MoveVariation` 强类型模型；
-  - 升龙拳、波动拳、猛虎升龙破等核心必杀技独立呈现各版本发生帧、持续帧、硬直帧、被防帧差、命中差及伤害（如升龙拳 OD 版 6F 发生、-40F 被防大确反、1-8F 完全无敌、单发伤害 1600）；
-  - 招式详情变种表高保真着色：L 轻蓝、M 中金、H 重红、OD 紫。
-- **100% 离线优先**：打包内置 2.1 MB 离线结构化数据 (`assets/data/sf6_framedata.json`)，零网络依赖，0ms 秒开。
+### 4. 32 全角色精准映射、段位精度与对策笔记管理 (Roster, Ranks & Matchup Notes)
+- **32 全角色完备阵容与哨兵防污染**：完整支持包含 **阿俊 (Arjun)、沙加特 (Sagat)、C. 毒蛇 (C.Viper)、亚历克斯 (Alex)、英格丽德 (Ingrid)、亚斯敏 (Yasmine)** 在内的 32 位全量角色（`300x300` PNG 本地头像）及 `random` 随机图标；保留 Buckler ID `23/25 -> sagat`、`34/35 -> arjun` 精准映射，并新增 `unknown` 隔离哨兵 ID 防止污染随机或隆统计。
+- **全段位精细解析 (`Sf6Rank`)**：准确划分新手 (`0~999`)、生铁 1~5 (`1000~2999`)、青铜 1~5 (`3000~4999`) 至大师/传奇段位。
+- **战绩库 & 玩家主页对策笔记管理 (`NotesService`)**：
+  - 在【战绩】页右上角提供「对战笔记管理」面板，支持按「角色对策 / 对手笔记」分类筛选、关键词搜索、新建、编辑与确认删除；
+  - 在单局战绩卡片及【对手个人资料主页】可直接查看与添加对应玩家 Short ID / 角色的对策笔记，持久化存储于本地 SQLite `player_notes` 表。
 
-### 5. 实用连招速查库与四模式指令渲染 (Combos & Commands)
-- **离线连招深度治理**：基于 Supercombo Wiki 深度清洗，剔除乱码、表头污染与错位字段；
-- **标准化起手分类**：规范收敛为 6 大标准中文起手标签（`确反康`、`斗气迸发`、`绿冲起手`、`打断康`、`普通命中`、`版边崩防`）；
-- **四模态指令渲染引擎 (`Sf6CommandView`)**：
-  - `graphic`（街霸官方原生图形图标：彩色拳脚图标 + 方向指示箭头）
-  - `numpad`（经典数字简记法，如 `5LP`, `2MK`, `236P`）
-  - `chinese`（中文通俗全称，如 `站轻拳`, `蹲中脚`, `波动拳`, `升龙拳`）
-  - `modern`（现代模式彩色胶囊徽章流：`L`, `M`, `H`, `SP`, `AUTO`）
-- **招式资源消耗精准呈现**：普通必杀技 0 气消耗、OD 必杀技 2 格斗气绿色方块、超必杀技呈现 SA 1~3 槽阶梯胶囊。
-
-### 6. 判定框图谱与逐帧播放器 (Hitbox Viewer)
-- **打击/受击判定图谱**：精准展示招式的攻击判定（红框）、受击判定（绿框）与本体位置；
-- **高阶逐帧播放器**：具备播放/暂停切换、多档变速调节（`0.25x` / `0.5x` / `1.0x`）、关键帧锚点（起手 1F、发生点、收招点）瞬移步进。
-
-### 7. 卡普空官方「最爱内容 / 模式游玩时长」真实接入 (Playtime)
+### 5. 卡普空官方「最爱内容 / 模式游玩时长」真实接入 (Playtime)
 - **100% 真实秒数逆向解析**：解构官方前端逻辑，彻底废除按对局数乘以 160 秒的失真估算，直连卡普空底层 `play.base_info.content_play_time_list`；
 - **官方 Top 3 模式占比**：以官方配色比例条与格式化时长（如「120小时30分」）直观展现最爱玩法；
 - **四大模式生涯场次看板**：完整呈现排位赛、比赛间、休闲赛、格斗中心真实生涯战绩。
 
-### 8. 社交圈子与全网玩家搜索 (Social & Search)
+### 6. 深度对局克制分析与全网社交圈 (Analytics & Social)
+- **双轨胜率与克制分析**：支持【官方全生涯对策统计】与【本地实战回放统计】切换，展示面对各角色的高胜率/苦战对局与最近 10 场 `W`/`L` 状态徽章。
 - **全网玩家多模态检索**：支持 10 位 Short ID 极速直达、Fighter ID 关键字全网搜索，集成好友、战队与本地对局联想；
 - **战队动态天梯**：实时掌握俱乐部全体成员在线状态、月度贡献度点数与各成员段位；
-- **玩家二级主页**：查看对方公开战绩与角色表现，支持查询与对方的**历史正面对决交手记录（Head-to-Head）**。
+- **玩家二级主页**：查看对方公开战绩、角色排行与**历史正面对决交手记录（Head-to-Head）**，并支持直接在对手主页管理专属对策笔记。
 
-### 9. 多账号无感切换与本地安全备份 (Multi-Account & Backup)
-- **多账号与无感秒切**：支持绑定多个 Capcom ID 或多平台账号，首页与设置页一键秒切当前活跃档案；
-- **全量 JSON 备份与增量恢复**：一键将本地 SQLite 全部战绩、笔记与配置导出为标准 JSON，支持直接保存至公共 Download 目录或唤起系统分享；换机导入自动根据对战主键增量去重合并；
+### 7. 多账号无感切换与本地安全备份 (Multi-Account & Backup)
+- **多账号/多平台无感秒切与防抖静默同步**：支持绑定多个 Capcom ID 或同账号下多平台档案（设置页提供「+ 绑定/关联其他平台档案」入口及可选平台级 `cookieSession`）；切换账号或平台后先秒出本地缓存，并按 `identityKey` 约 15 秒防抖冷却自动触发后台静默同步（无 Cookie 账号静默跳过不报错、过期会话温和非阻塞提示、同步中切号安全丢弃过期写入且不阻塞新身份）；
+- **平台级隔离缓存与老数据无损兜底**：6 类个人缓存（战力雷达、角色积分、游玩时长、好友、战队、战队名）按 `${shortId}_${platform}` 严格隔离读写，同时保留对旧版单 `shortId` 键的只读回退兜底；
+- **全量 JSON 安全备份与非破坏性恢复**：一键将本地 SQLite 战绩、对策笔记、系统设置与首页卡片配置导出为标准 JSON（自动双层剥离账号与平台敏感 `cookieSession` 凭证），支持保存至可写下载/应用目录或唤起系统分享；换机导入自动按主键增量去重合并，兼容新版平台级 `accountCaches` 与旧版单 `shortId` 备份，保留既有账号会话与关注列表；
 - **隐私安全第一**：纯客户端单机运行，无任何自建后端，会话凭证使用 Android Keystore 原生加密（`flutter_secure_storage`）。
 
-### 10. 应用内更新与全局诊断黑匣子 (Update & Diagnostics)
-- **应用内 GitHub Release 更新**：每日启动自动静默检测，支持 **国内高速镜像通道 (`ghproxy.net`)** 与 GitHub 官方通道；
-- **全局网络诊断控制台**：内置网络抓包与异常拦截日志系统，遇到任何同步异常可一键生成脱敏诊断报告。
+### 8. 应用内更新与全局诊断黑匣子 (Update & Diagnostics)
+- **应用内 GitHub Release 更新**：每日启动自动静默检测（支持 `+build` / `-prerelease` 语义版本比对），弹窗支持 **一键复制国内镜像链接 (`ghproxy.net`)** 与 **复制 GitHub 发布页链接**；
+- **全局网络诊断控制台**：内置支持级别过滤（`ALL`/`ERROR`/`WARN`/`SYNC`/`SQL`）的脱敏日志系统，遇到任何同步异常可一键生成脱敏诊断报告。
 
 ---
 
 ## 📲 安装与下载指南 (Android & iOS)
 
 ### 🤖 Android 用户安装
-前往 [GitHub Releases](https://github.com/OldSea/SF6_Assistant/releases) 下载最新 APK 安装包：
-- 主流现代手机请下载：`SF6_Assistant_vX.X.X.X_arm64-v8a.apk`
-- 旧款 32 位设备请下载：`SF6_Assistant_vX.X.X.X_armeabi-v7a.apk`
-- 模拟器/x86 设备请下载：`SF6_Assistant_vX.X.X.X_x86_64.apk`
+前往 [GitHub Releases](https://github.com/ikasa0222/sf6-assistant/releases) 下载最新 APK 安装包：
+- 主流现代 64 位手机请下载：`SF6_Assistant_vX.X.X.X_arm64-v8a.apk`（当前构建脚本与云端 CI 均专注产出 `arm64-v8a` 精简安装包）
 
 ---
 
@@ -124,7 +104,7 @@
   - iOS 16.0 ~ 16.6.1 (全机型)
   - iOS 17.0 (部分支持机型)
 - **安装步骤**:
-  1. 在 [GitHub Releases](https://github.com/OldSea/SF6_Assistant/releases) 页面下载 `SF6_Assistant_vX.X.X.X_unsigned.ipa`；
+  1. 在 [GitHub Releases](https://github.com/ikasa0222/sf6-assistant/releases) 页面下载 `SF6_Assistant_vX.X.X.X_unsigned.ipa`；
   2. 使用 Safari 浏览器下载后，点击分享按钮，选择【通过 TrollStore 打开】；
   3. 点击【Install】，秒级安装完成！
   4. **核心优势**: **永久有效**、无需证书、永不掉签、免越狱、无电脑即可安装。
@@ -180,7 +160,7 @@
 
 - **Windows 终端 (PowerShell)**:
   ```powershell
-  # 自动执行 213 项全量单测质检并编译 arm64-v8a 专属包
+  # 自动执行 182 项全量单测质检并编译 arm64-v8a 专属包
   .\scripts\build_apk.ps1
 
   # 跳过单测极速编译
@@ -194,7 +174,7 @@
 # 1. 拉取 Flutter 依赖包
 flutter pub get
 
-# 2. 运行全量单元测试与回归套件 (213 项测试全部通过)
+# 2. 运行全量单元测试与回归套件 (182 项测试全部通过)
 flutter test --no-pub -j 1
 
 # 3. 编译 arm64-v8a 专属 Release 安装包
@@ -203,7 +183,7 @@ flutter build apk --release --target-platform android-arm64 --android-skip-build
 
 编译产物路径：
 - `build/app/outputs/flutter-apk/app-release.apk`
-- 脚本自动归档并计算 SHA256：`dist/apk/SF6_Assistant_v1.2.8_arm64-v8a.apk` (体积约 26.3 MB)
+- 脚本自动归档并计算 SHA256：`dist/apk/SF6_Assistant_v1.2.9_arm64-v8a.apk` (体积约 25.92 MiB / 27.18 MB)
 
 ---
 

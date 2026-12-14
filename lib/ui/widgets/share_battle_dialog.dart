@@ -112,42 +112,56 @@ class _ShareBattleDialogState extends State<ShareBattleDialog> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: colors.accentPrimary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: _isExporting
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.isClaudeWarm ? Colors.white : Colors.black,
+                            ),
                           )
                         : const Icon(Icons.share, size: 18),
                     label: Text(
                       _isExporting ? '生成海报中...' : '分享海报图片',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                     onPressed: _isExporting ? null : _shareImage,
                   ),
                 ),
-                const SizedBox(width: 10),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: colors.bgSecondary,
-                    foregroundColor: colors.textPrimary,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(color: colors.borderSubtle),
-                    ),
-                  ),
-                  icon: Icon(Icons.copy, size: 16, color: colors.accentSecondary),
-                  label: const Text('复制文本', style: TextStyle(fontSize: 13)),
-                  onPressed: _copyBattleText,
-                ),
                 const SizedBox(width: 8),
+                Flexible(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: colors.bgSecondary,
+                      foregroundColor: colors.textPrimary,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: colors.borderSubtle),
+                      ),
+                    ),
+                    icon: Icon(Icons.copy, size: 16, color: colors.accentSecondary),
+                    label: const Text(
+                      '复制文本',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13),
+                    ),
+                    onPressed: _copyBattleText,
+                  ),
+                ),
+                const SizedBox(width: 6),
                 IconButton(
                   tooltip: '关闭',
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  padding: const EdgeInsets.all(6),
                   icon: Icon(Icons.close, color: colors.textSecondary),
                   onPressed: () => Navigator.of(context).pop(),
                 ),

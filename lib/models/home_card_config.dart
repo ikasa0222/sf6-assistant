@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 class HomeCardConfig {
   final String key;
   final bool isVisible;
@@ -32,7 +30,7 @@ class HomeCardConfig {
       case keyQuickStats:
         return '快速综合统计';
       case keyRadar:
-        return '六维能力雷达';
+        return '五维能力雷达';
       default:
         return key;
     }
@@ -53,7 +51,7 @@ class HomeCardConfig {
       case keyQuickStats:
         return '总对局数、综合胜率、常用对战模式数据概览';
       case keyRadar:
-        return '进攻、防守、绿冲、立回等多维综合能力评估雷达';
+        return '进攻、防守、对空、斗气、连段五维综合能力评估';
       default:
         return '';
     }

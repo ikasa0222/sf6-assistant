@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:sf6_tracker/core/constants/ranks.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
 
 class RankBadge extends StatelessWidget {
@@ -76,44 +75,48 @@ class RankBadge extends StatelessWidget {
           width: 1.2 * scale,
         ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isMasterOrLegend ? Icons.military_tech : Icons.shield,
-            color: badgeColor,
-            size: 16 * scale,
-          ),
-          SizedBox(width: 4 * scale),
-          Text(
-            effectiveRank.nameEn.toUpperCase(),
-            style: TextStyle(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isMasterOrLegend ? Icons.military_tech : Icons.shield,
               color: badgeColor,
-              fontSize: 12 * scale,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.8,
+              size: 16 * scale,
             ),
-          ),
-          if (showPoints && lp != null) ...[
-            SizedBox(width: 6 * scale),
-            Container(
-              width: 1,
-              height: 12 * scale,
-              color: isLight ? colors.borderSubtle : effectiveRank.color.withOpacity(0.4),
-            ),
-            SizedBox(width: 6 * scale),
+            SizedBox(width: 4 * scale),
             Text(
-              isMasterOrLegend && mr != null && mr! > 0
-                  ? '$mr MR'
-                  : '$lp LP',
+              effectiveRank.nameEn.toUpperCase(),
               style: TextStyle(
-                color: colors.textPrimary,
+                color: badgeColor,
                 fontSize: 12 * scale,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
               ),
             ),
+            if (showPoints && lp != null) ...[
+              SizedBox(width: 6 * scale),
+              Container(
+                width: 1,
+                height: 12 * scale,
+                color: isLight ? colors.borderSubtle : effectiveRank.color.withOpacity(0.4),
+              ),
+              SizedBox(width: 6 * scale),
+              Text(
+                isMasterOrLegend && mr != null && mr! > 0
+                    ? '$mr MR'
+                    : '$lp LP',
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 12 * scale,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

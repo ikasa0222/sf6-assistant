@@ -7,6 +7,7 @@ import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/ui/widgets/character_avatar.dart';
 import 'package:sf6_tracker/ui/widgets/share_battle_dialog.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
+import 'package:sf6_tracker/services/notes_service.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
 import 'package:sf6_tracker/ui/screens/social/player_profile_screen.dart';
 
@@ -15,6 +16,7 @@ class BattleCardItem extends StatefulWidget {
   final VoidCallback? onShare;
   final VoidCallback? onAddNote;
   final AuthService? authService;
+  final NotesService? notesService;
   final bool isEmbedded;
   final bool showViewProfileButton;
   final EdgeInsetsGeometry? customMargin;
@@ -25,6 +27,7 @@ class BattleCardItem extends StatefulWidget {
     this.onShare,
     this.onAddNote,
     this.authService,
+    this.notesService,
     this.isEmbedded = false,
     this.showViewProfileButton = true,
     this.customMargin,
@@ -56,12 +59,16 @@ class _BattleCardItemState extends State<BattleCardItem> {
           children: [
             Icon(Icons.ondemand_video, color: colors.accentPrimary, size: 20),
             const SizedBox(width: 8),
-            Text(
-              '回放使用指南',
-              style: TextStyle(
-                color: colors.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
+            Expanded(
+              child: Text(
+                '回放使用指南',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -102,6 +109,11 @@ class _BattleCardItemState extends State<BattleCardItem> {
         ? const EdgeInsets.symmetric(horizontal: 0, vertical: 4)
         : const EdgeInsets.symmetric(horizontal: 16, vertical: 6);
     final cardColor = widget.isEmbedded ? colors.bgSecondary : colors.bgCard;
+    final isCompact = MediaQuery.sizeOf(context).width < 360 || widget.isEmbedded;
+    final avatarSize = isCompact ? 32.0 : 40.0;
+    final outerGap = isCompact ? 5.0 : 12.0;
+    final innerGap = isCompact ? 4.0 : 8.0;
+    final cardPadding = isCompact ? 10.0 : 12.0;
 
     return Container(
       margin: widget.customMargin ?? defaultMargin,
@@ -119,7 +131,7 @@ class _BattleCardItemState extends State<BattleCardItem> {
             onTap: () => setState(() => _isExpanded = !_isExpanded),
             borderRadius: BorderRadius.circular(12),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: EdgeInsets.all(cardPadding),
               child: Row(
                 children: [
                   Container(
@@ -130,10 +142,10 @@ class _BattleCardItemState extends State<BattleCardItem> {
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  SizedBox(width: outerGap),
                   Stack(
                     children: [
-                      CharacterAvatar(characterId: r.playerCharacterId, size: 40),
+                      CharacterAvatar(characterId: r.playerCharacterId, size: avatarSize),
                       Positioned(
                         right: 0,
                         bottom: 0,
@@ -151,40 +163,46 @@ class _BattleCardItemState extends State<BattleCardItem> {
                       ),
                     ],
                   ),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: (isWin ? colors.winGreen : colors.loseRed).withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          isWin ? 'WIN' : 'LOSE',
-                          style: TextStyle(
-                            color: isWin ? colors.accentTertiary : colors.accentError,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
+                  SizedBox(width: innerGap),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: isCompact ? 54 : 76),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            padding: EdgeInsets.symmetric(horizontal: isCompact ? 6 : 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (isWin ? colors.winGreen : colors.loseRed).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              isWin ? 'WIN' : 'LOSE',
+                              style: TextStyle(
+                                color: isWin ? colors.accentTertiary : colors.accentError,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${r.playerScore} - ${r.opponentScore}',
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontSize: isCompact ? 14 : 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${r.playerScore} - ${r.opponentScore}',
-                        style: TextStyle(
-                          color: colors.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(width: 8),
+                  SizedBox(width: innerGap),
                   Stack(
                     children: [
-                      CharacterAvatar(characterId: r.opponentCharacterId, size: 40),
+                      CharacterAvatar(characterId: r.opponentCharacterId, size: avatarSize),
                       Positioned(
                         right: 0,
                         bottom: 0,
@@ -202,7 +220,7 @@ class _BattleCardItemState extends State<BattleCardItem> {
                       ),
                     ],
                   ),
-                  const SizedBox(width: 12),
+                  SizedBox(width: outerGap),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,19 +236,25 @@ class _BattleCardItemState extends State<BattleCardItem> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               oppChar.nameZh,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: colors.textSecondary,
                                 fontSize: 12,
                               ),
                             ),
-                            const SizedBox(width: 6),
                             if (r.opponentMr != null && r.opponentMr! > 0)
                               Text(
                                 '${r.opponentMr} MR',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: colors.rankMaster,
                                   fontSize: 11,
@@ -242,53 +266,60 @@ class _BattleCardItemState extends State<BattleCardItem> {
                       ],
                     ),
                   ),
+                  SizedBox(width: isCompact ? 4 : 6),
                   Container(
-                    constraints: const BoxConstraints(minWidth: 54),
+                    constraints: BoxConstraints(
+                      minWidth: isCompact ? 46 : 54,
+                      maxWidth: isCompact ? 60 : 92,
+                    ),
                     alignment: Alignment.center,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (r.playerMrChange != 0)
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (r.playerMrChange != 0)
+                            Text(
+                              '${r.playerMrChange > 0 ? '+' : ''}${r.playerMrChange} MR',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: r.playerMrChange > 0 ? colors.winGreen : colors.loseRed,
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            )
+                          else if (r.playerLpChange != 0)
+                            Text(
+                              '${r.playerLpChange > 0 ? '+' : ''}${r.playerLpChange} LP',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: r.playerLpChange > 0 ? colors.winGreen : colors.loseRed,
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          const SizedBox(height: 2),
                           Text(
-                            '${r.playerMrChange > 0 ? '+' : ''}${r.playerMrChange} MR',
+                            DateFormat('MM-dd').format(r.playedAt),
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: r.playerMrChange > 0 ? colors.winGreen : colors.loseRed,
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
+                              color: colors.textSecondary,
+                              fontSize: 10,
+                              height: 1.1,
                             ),
-                          )
-                        else if (r.playerLpChange != 0)
+                          ),
                           Text(
-                            '${r.playerLpChange > 0 ? '+' : ''}${r.playerLpChange} LP',
+                            DateFormat('HH:mm').format(r.playedAt),
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: r.playerLpChange > 0 ? colors.winGreen : colors.loseRed,
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
+                              color: colors.textSecondary,
+                              fontSize: 10,
+                              height: 1.1,
                             ),
                           ),
-                        const SizedBox(height: 2),
-                        Text(
-                          DateFormat('MM-dd').format(r.playedAt),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: colors.textSecondary,
-                            fontSize: 10,
-                            height: 1.1,
-                          ),
-                        ),
-                        Text(
-                          DateFormat('HH:mm').format(r.playedAt),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: colors.textSecondary,
-                            fontSize: 10,
-                            height: 1.1,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -314,16 +345,20 @@ class _BattleCardItemState extends State<BattleCardItem> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: colors.bgSecondary,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: colors.borderSubtle),
-                        ),
-                        child: Text(
-                          '对手平台: ${_formatPlatform(r.opponentPlatform)}',
-                          style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.bold),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: colors.bgSecondary,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: colors.borderSubtle),
+                          ),
+                          child: Text(
+                            '对手平台: ${_formatPlatform(r.opponentPlatform)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
                         ),
                       ),
                     ],
@@ -355,9 +390,13 @@ class _BattleCardItemState extends State<BattleCardItem> {
                                 children: [
                                   Icon(Icons.tag, size: 14, color: colors.accentSecondary),
                                   const SizedBox(width: 4),
-                                  Text(
-                                    'Short ID: ${r.opponentShortId}',
-                                    style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                                  Flexible(
+                                    child: Text(
+                                      'Short ID: ${r.opponentShortId}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                                    ),
                                   ),
                                   const SizedBox(width: 4),
                                   Icon(Icons.copy, size: 12, color: colors.textSecondary),
@@ -378,6 +417,7 @@ class _BattleCardItemState extends State<BattleCardItem> {
                                       mr: r.opponentMr ?? 0,
                                       platform: r.opponentPlatform,
                                       authService: widget.authService,
+                                      notesService: widget.notesService,
                                     ),
                                   ),
                                 );
@@ -528,15 +568,16 @@ class _BattleCardItemState extends State<BattleCardItem> {
                         onPressed: widget.onShare ?? () => _showShareDialog(context, r),
                         tooltip: '生成战报长图',
                       ),
-                      IconButton.filledTonal(
-                        icon: const Icon(Icons.edit_note, size: 18),
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.bgSecondary,
-                          foregroundColor: colors.accentSecondary,
+                      if (widget.onAddNote != null)
+                        IconButton.filledTonal(
+                          icon: const Icon(Icons.edit_note, size: 18),
+                          style: IconButton.styleFrom(
+                            backgroundColor: colors.bgSecondary,
+                            foregroundColor: colors.accentSecondary,
+                          ),
+                          onPressed: widget.onAddNote,
+                          tooltip: '添加对战笔记',
                         ),
-                        onPressed: widget.onAddNote,
-                        tooltip: '添加对战笔记',
-                      ),
                     ],
                   ),
                 ],

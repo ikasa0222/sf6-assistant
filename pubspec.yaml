@@ -1,7 +1,7 @@
 name: sf6_tracker
 description: "街霸6助手 (SF6 Assistant) - Street Fighter 6 Companion App (Android/Flutter)"
 publish_to: 'none'
-version: 1.2.8+2800
+version: 1.2.9+2900
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -48,8 +48,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/data/framedata/
-    - assets/data/
     - assets/images/characters/
-    - assets/images/ranks/
-    - assets/images/controller/

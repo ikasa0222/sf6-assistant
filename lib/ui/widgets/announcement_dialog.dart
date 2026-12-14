@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
 
@@ -18,7 +17,7 @@ class AnnouncementDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.themeColors;
     const announcementText =
-        '我们修复了一些已知问题，全新ui风格现已加入，可在设置页自由更换。';
+        '已完成多账号与多平台无感切换、防抖自动同步及平台级缓存隔离升级；修正 32 位角色映射与头像对应，强化本地数据诚实度与免卸载覆盖安装兼容。';
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -38,10 +37,11 @@ class AnnouncementDialog extends StatelessWidget {
           ],
         ),
         padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Row(
               children: [
                 Container(
@@ -110,7 +110,7 @@ class AnnouncementDialog extends StatelessWidget {
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: colors.accentPrimary,
-                  foregroundColor: Colors.white,
+                  foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
@@ -128,6 +128,7 @@ class AnnouncementDialog extends StatelessWidget {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

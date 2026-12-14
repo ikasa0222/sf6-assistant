@@ -1,10 +1,17 @@
 # 街霸6助手 (SF6 Assistant) 软件规格说明书 (SRS)
 
+> **M3 修订说明 (2026-11-27 · 基线版本 `v1.2.8` build `2800`)**：
+> 本文档以下正文保留了 `v1.2.7.1 ~ v1.2.8` 阶段的历史规格记录。自 **M3 全量真实性与代码治理** 起，以下实现契约已正式变更为最新现状：
+> 1. **离线工具箱 (`tools/`) 退役**：不可达的 `lib/ui/screens/tools/*.dart`、`FrameDataDatabase`、`CharacterStatsDatabase`、`Sf6CombosDatabase`、`FrameDataService`、`ComboService`、`MediaCacheService`、`Sf6MoveMediaHelper` 及 `assets/data/*.json` / `assets/images/controller/` 等离线冗余资产已在 M3 彻底移除，`main.dart` 不再预加载 `FrameDataDatabase.init()`。
+> 2. **对策笔记管理迁移至战绩与玩家主页**：`NotesService`（SQLite `player_notes` 表）的增删改查入口已整合至 `BattleLogScreen`（顶栏「对战笔记管理」Sheet 与战绩卡片添加笔记弹窗，且采用一次性初始化标记，删除示例笔记后不会再强制重生）以及 `PlayerProfileScreen`（匹配当前玩家/角色的对策笔记卡片）。
+> 3. **五维雷达诚实化 (`RadarStats`)**：`RadarStats` 为 5 轴模型（`offense`, `defense`, `technique`, `driveGauge`, `antiAir`，文案统一为「五维能力评估」/「五维能力雷达」）；未同步或全零数据时返回 `RadarStats.empty()`（`0.0`、`hasData == false`）并在首页展示诚实空状态占位，彻底移除 `75/70/80/65/78` 及 `45.0` 保底伪造分值。
+> 4. **角色映射与战绩数据完整性**：移除 `DatabaseHelper` 与 `BattleRecord.fromMap` 中将 `sagat` 强行改写为 `arjun` 的破坏性逻辑；保留 Buckler ID `23/25 -> sagat`、`34/35 -> arjun`，引入列表外 `Sf6Characters.unknown` 隔离哨兵/未知 ID，对齐 `BattleType.fromString('3'/'4')`，修复 `BattleRecord.roundsJson` JSON 编解码，并补齐 `Sf6Rank` 新手 (`0..999`)、生铁 1–5 (`1000..2999`)、青铜 1–5 (`3000..4999`) 精细段位区间。
+
 - **文档标识**: SF6-SPEC-v1.2.8
 - **目标版本**: `v1.2.8` (build `2800`)
 - **前序版本**: `v1.2.7.0` (build `2700`)
 - **分析师角色**: 严苛的软件规格分析师 (Strict Software Specification Analyst)
-- **文档状态**: 待人工审核挂起 (PENDING_HUMAN_APPROVAL)
+- **文档状态**: 已附 M3 现行修订说明 (M3_REMEDIATED_v1.2.8)
 - **生成时间**: 2026-10-17
 - **密级与范畴**: 阿俊立绘图标资产补齐、真机AssetBundle异步加载架构重构与测试降级、阿俊官方Supercombo权威帧数与指令全面矫正、版本元数据小版本升阶发布
 

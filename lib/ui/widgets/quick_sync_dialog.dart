@@ -75,15 +75,21 @@ class _QuickSyncDialogState extends State<QuickSyncDialog> {
             color: _isDone ? colors.winGreen : (_isError ? colors.loseRed : colors.accentPrimary),
           ),
           const SizedBox(width: 8),
-          Text(
-            _isDone ? '同步完成' : (_isError ? '需要重新登录' : '一键官方数据同步'),
-            style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+          Expanded(
+            child: Text(
+              _isDone ? '同步完成' : (_isError ? '需要重新登录' : '一键官方数据同步'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
-      content: SizedBox(
-        width: 320,
-        child: Column(
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -116,6 +122,7 @@ class _QuickSyncDialogState extends State<QuickSyncDialog> {
             ],
           ],
         ),
+        ),
       ),
       actions: [
         if (_isError) ...[
@@ -133,7 +140,10 @@ class _QuickSyncDialogState extends State<QuickSyncDialog> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => LoginWebViewScreen(authService: widget.authService),
+                  builder: (_) => LoginWebViewScreen(
+                    authService: widget.authService,
+                    battleLogService: widget.battleLogService,
+                  ),
                 ),
               );
             },

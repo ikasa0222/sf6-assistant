@@ -47,18 +47,6 @@ class DatabaseHelper {
             )
           ''');
         } catch (_) {}
-        try {
-          await db.execute("UPDATE battle_records SET playerCharacterId = 'arjun' WHERE playerCharacterId = 'sagat'");
-        } catch (_) {}
-        try {
-          await db.execute("UPDATE battle_records SET opponentCharacterId = 'arjun' WHERE opponentCharacterId = 'sagat'");
-        } catch (_) {}
-        try {
-          await db.execute("UPDATE official_rival_matchups SET myCharacterId = 'arjun' WHERE myCharacterId = 'sagat'");
-        } catch (_) {}
-        try {
-          await db.execute("UPDATE official_rival_matchups SET rivalCharacterId = 'arjun' WHERE rivalCharacterId = 'sagat'");
-        } catch (_) {}
       },
     );
   }
@@ -221,13 +209,23 @@ class DatabaseHelper {
     return maps.map((m) => BattleRecord.fromMap(m)).toList();
   }
 
-  Future<Set<String>> getExistingReplayCodes({required String shortId}) async {
+  Future<Set<String>> getExistingReplayCodes({
+    required String shortId,
+    String? platform,
+  }) async {
     final db = await database;
+    final cleanPlatform = platform?.trim() ?? '';
+    final String whereClause = cleanPlatform.isNotEmpty
+        ? 'shortId = ? AND platform = ?'
+        : 'shortId = ?';
+    final List<dynamic> whereArgs = cleanPlatform.isNotEmpty
+        ? [shortId, cleanPlatform]
+        : [shortId];
     final maps = await db.query(
       'battle_records',
       columns: ['replayCode', 'id'],
-      where: 'shortId = ?',
-      whereArgs: [shortId],
+      where: whereClause,
+      whereArgs: whereArgs,
     );
     final codes = <String>{};
     for (final m in maps) {
@@ -359,13 +357,14 @@ class DatabaseHelper {
 
     whereArgs.add(limit);
 
-    return await db.rawQuery('''
+    final rows = await db.rawQuery('''
       SELECT playedAt, playerCurrentMr, playerCurrentLp, playerMrChange, playerLpChange, isWin
       FROM battle_records
       WHERE $whereClause
-      ORDER BY playedAt ASC
+      ORDER BY playedAt DESC
       LIMIT ?
     ''', whereArgs);
+    return rows.reversed.toList();
   }
 
   Future<int> saveNote(PlayerNote note) async {
@@ -468,5 +467,56 @@ class DatabaseHelper {
       losses: (r['losses'] as num).toInt(),
       winRate: (r['winRate'] as num).toDouble(),
     )).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> getAllOfficialMatchupRows({String? shortId}) async {
+    final db = await database;
+    final sid = shortId?.trim() ?? '';
+    final rows = sid.isNotEmpty
+        ? await db.query('official_rival_matchups', where: 'shortId = ?', whereArgs: [sid])
+        : await db.query('official_rival_matchups');
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+  Future<int> batchInsertOfficialMatchupRows(List<Map<String, dynamic>> rows) async {
+    if (rows.isEmpty) return 0;
+    final db = await database;
+    final batch = db.batch();
+    int count = 0;
+    for (final r in rows) {
+      final shortId = (r['shortId'] ?? '').toString().trim();
+      final platform = (r['platform'] ?? '').toString().trim();
+      final myChar = (r['myCharacterId'] ?? '').toString().trim();
+      final rivalChar = (r['rivalCharacterId'] ?? '').toString().trim();
+      if (shortId.isEmpty || platform.isEmpty || myChar.isEmpty || rivalChar.isEmpty) {
+        continue;
+      }
+      batch.insert(
+        'official_rival_matchups',
+        {
+          'shortId': shortId,
+          'platform': platform,
+          'myCharacterId': myChar,
+          'rivalCharacterId': rivalChar,
+          'totalMatches': (r['totalMatches'] as num?)?.toInt() ?? 0,
+          'wins': (r['wins'] as num?)?.toInt() ?? 0,
+          'losses': (r['losses'] as num?)?.toInt() ?? 0,
+          'winRate': (r['winRate'] as num?)?.toDouble() ?? 0.0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      count++;
+    }
+    if (count > 0) {
+      await batch.commit(noResult: true);
+    }
+    return count;
+  }
+
+  Future<({int battleRecords, int rivalMatchups})> clearCachedBattleData() async {
+    final db = await database;
+    final deletedRecords = await db.delete('battle_records');
+    final deletedMatchups = await db.delete('official_rival_matchups');
+    return (battleRecords: deletedRecords, rivalMatchups: deletedMatchups);
   }
 }

@@ -3,29 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sf6_tracker/core/theme/app_theme.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
-import 'package:sf6_tracker/core/theme/liquid_glass_container.dart';
-import 'package:sf6_tracker/core/theme/monet_ambient_canvas.dart';
 import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/app_settings.dart';
 import 'package:sf6_tracker/ui/widgets/announcement_dialog.dart';
+import 'support/version_consistency_helper.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('v1.2.7.5 REQ-VER-001: Version and Build Metadata Synchronization', () {
-    test('AppLogger version and build number strictly match v1.2.7.5 or v1.2.7.6', () {
-      expect(AppLogger.currentAppVersion.startsWith('v1.2.7') || AppLogger.currentAppVersion.startsWith('v1.2.8'), isTrue);
-      expect(int.parse(AppLogger.currentBuildNumber) >= 2705, isTrue);
-
-      final report = AppLogger.instance.buildConciseDiagnosticSummary();
-      expect(report.contains('v1.2.7') || report.contains('v1.2.8'), isTrue);
-    });
-
-    test('pubspec.yaml must be configured with version 1.2.7+2705 or newer', () {
-      final file = File('pubspec.yaml');
-      expect(file.existsSync(), isTrue);
-      final content = file.readAsStringSync();
-      expect(content.contains(RegExp(r'version: 1\.2\.[78]\+(270[5-9]|280[0-9])')), isTrue);
+    test('AppLogger, pubspec.yaml, local.properties, and diagnostic summary match dynamically', () {
+      expectDynamicVersionConsistency(minBuildNumber: 2705);
     });
   });
 
@@ -96,7 +84,7 @@ void main() {
       await tester.pump();
 
       expect(find.text(AppLogger.currentAppVersion), findsOneWidget);
-      expect(find.text('我们修复了一些已知问题，全新ui风格现已加入，可在设置页自由更换。'), findsOneWidget);
+      expect(find.text('已完成多账号与多平台无感切换、防抖自动同步及平台级缓存隔离升级；修正 32 位角色映射与头像对应，强化本地数据诚实度与免卸载覆盖安装兼容。'), findsOneWidget);
       expect(find.text('我知道了'), findsOneWidget);
     });
   });

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum BattleType {
   ranked,
   casual,
@@ -38,10 +40,10 @@ enum BattleType {
     if (lower == 'casual' || lower == '2' || lower.contains('休闲')) {
       return BattleType.casual;
     }
-    if (lower == 'customroom' || lower == 'room' || lower == 'custom' || lower == '3' || lower.contains('比赛间') || lower.contains('自定义')) {
+    if (lower == 'customroom' || lower == 'room' || lower == 'custom' || lower == '4' || lower.contains('比赛间') || lower.contains('自定义')) {
       return BattleType.customRoom;
     }
-    if (lower == 'battlehub' || lower == 'hub' || lower == '4' || lower.contains('格斗中心')) {
+    if (lower == 'battlehub' || lower == 'hub' || lower == '3' || lower.contains('格斗中心')) {
       return BattleType.battleHub;
     }
     return BattleType.ranked;
@@ -206,14 +208,37 @@ class BattleRecord {
     'opponentControlType': opponentControlType,
     'isWin': isWin ? 1 : 0,
     'replayCode': replayCode,
-    'roundsJson': rounds.map((r) => r.toJson()).toList().toString(),
+    'roundsJson': jsonEncode(rounds.map((r) => r.toJson()).toList()),
   };
 
   factory BattleRecord.fromMap(Map<String, dynamic> map, {List<RoundDetail>? rounds}) {
-    final rawPlayerChar = (map['playerCharacterId'] ?? 'luke').toString().trim().toLowerCase();
-    final rawOppChar = (map['opponentCharacterId'] ?? 'ryu').toString().trim().toLowerCase();
-    final pChar = rawPlayerChar == 'sagat' ? 'arjun' : (map['playerCharacterId'] ?? 'luke');
-    final oChar = rawOppChar == 'sagat' ? 'arjun' : (map['opponentCharacterId'] ?? 'ryu');
+    final rawPlayerChar = map['playerCharacterId']?.toString().trim() ?? '';
+    final rawOppChar = map['opponentCharacterId']?.toString().trim() ?? '';
+    final pChar = rawPlayerChar.isNotEmpty ? rawPlayerChar : 'luke';
+    final oChar = rawOppChar.isNotEmpty ? rawOppChar : 'ryu';
+
+    List<RoundDetail> parsedRounds = rounds ?? [];
+    if (rounds == null) {
+      final rawRounds = map['roundsJson'];
+      if (rawRounds is List) {
+        parsedRounds = rawRounds
+            .whereType<Map>()
+            .map((e) => RoundDetail.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      } else if (rawRounds is String && rawRounds.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawRounds);
+          if (decoded is List) {
+            parsedRounds = decoded
+                .whereType<Map>()
+                .map((e) => RoundDetail.fromJson(Map<String, dynamic>.from(e)))
+                .toList();
+          }
+        } catch (_) {
+          parsedRounds = [];
+        }
+      }
+    }
 
     return BattleRecord(
       id: map['id'] ?? '',
@@ -239,7 +264,7 @@ class BattleRecord {
       opponentControlType: map['opponentControlType'] ?? 'C',
       isWin: map['isWin'] == 1 || map['isWin'] == true,
       replayCode: map['replayCode'] ?? '',
-      rounds: rounds ?? [],
+      rounds: parsedRounds,
     );
   }
 }

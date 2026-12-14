@@ -1,30 +1,17 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sf6_tracker/app.dart';
-import 'package:sf6_tracker/core/theme/app_theme.dart';
 import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/app_settings.dart';
 import 'package:sf6_tracker/ui/widgets/announcement_dialog.dart';
+import 'support/version_consistency_helper.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('v1.2.7.4 REQ-VER-001: Version and Build Metadata Synchronization', () {
-    test('AppLogger version and build number strictly match v1.2.7.4 / 2704', () {
-      expect(AppLogger.currentAppVersion, anyOf([equals('v1.2.7.4'), equals('v1.2.7.5'), anyOf(equals('v1.2.7.6'), equals('v1.2.8'))]));
-      expect(AppLogger.currentBuildNumber, anyOf([equals('2704'), equals('2705'), anyOf(equals('2706'), equals('2800'))]));
-
-      final report = AppLogger.instance.buildConciseDiagnosticSummary();
-      expect(report.contains('v1.2.7.4') || report.contains('v1.2.7.5') || report.contains('v1.2.7.6') || report.contains('v1.2.8') || report.contains('v1.2.7.6') || report.contains('v1.2.8'), isTrue);
-      expect(report.contains('2704') || report.contains('2705') || report.contains('2706') || report.contains('2800') || report.contains('2706') || report.contains('2800'), isTrue);
-    });
-
-    test('pubspec.yaml must be configured with version 1.2.7+2704', () {
-      final file = File('pubspec.yaml');
-      expect(file.existsSync(), isTrue);
-      final content = file.readAsStringSync();
-      expect(content.contains('version: 1.2.7+2704') || content.contains('version: 1.2.7+2705') || content.contains('version: 1.2.7+2706') || content.contains('version: 1.2.8+2800') || content.contains('version: 1.2.7+2706') || content.contains('version: 1.2.8+2800'), isTrue);
+    test('AppLogger, pubspec.yaml, local.properties, and diagnostic summary match dynamically', () {
+      expectDynamicVersionConsistency(minBuildNumber: 2704);
     });
   });
 
@@ -82,7 +69,7 @@ void main() {
       await tester.pump();
 
       expect(find.text(AppLogger.currentAppVersion), findsOneWidget);
-      expect(find.text('我们修复了一些已知问题，全新ui风格现已加入，可在设置页自由更换。'), findsOneWidget);
+      expect(find.text('已完成多账号与多平台无感切换、防抖自动同步及平台级缓存隔离升级；修正 32 位角色映射与头像对应，强化本地数据诚实度与免卸载覆盖安装兼容。'), findsOneWidget);
       expect(find.text('我知道了'), findsOneWidget);
     });
   });

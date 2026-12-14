@@ -82,6 +82,7 @@ class PlatformProfile {
   final String clubName;
   final String mainCharId;
   final List<CharacterUsage> characterUsages;
+  final String cookieSession;
 
   PlatformProfile({
     required this.platformType,
@@ -93,7 +94,34 @@ class PlatformProfile {
     this.clubName = '',
     this.mainCharId = '',
     this.characterUsages = const [],
+    this.cookieSession = '',
   });
+
+  PlatformProfile copyWith({
+    PlatformType? platformType,
+    String? shortId,
+    String? fighterId,
+    String? avatarUrl,
+    int? currentLp,
+    int? currentMr,
+    String? clubName,
+    String? mainCharId,
+    List<CharacterUsage>? characterUsages,
+    String? cookieSession,
+  }) {
+    return PlatformProfile(
+      platformType: platformType ?? this.platformType,
+      shortId: shortId ?? this.shortId,
+      fighterId: fighterId ?? this.fighterId,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      currentLp: currentLp ?? this.currentLp,
+      currentMr: currentMr ?? this.currentMr,
+      clubName: clubName ?? this.clubName,
+      mainCharId: mainCharId ?? this.mainCharId,
+      characterUsages: characterUsages ?? this.characterUsages,
+      cookieSession: cookieSession ?? this.cookieSession,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'platformType': platformType.code,
@@ -105,6 +133,7 @@ class PlatformProfile {
     'clubName': clubName,
     'mainCharId': mainCharId,
     'characterUsages': characterUsages.map((u) => u.toJson()).toList(),
+    'cookieSession': cookieSession,
   };
 
   factory PlatformProfile.fromJson(Map<String, dynamic> json) => PlatformProfile(
@@ -121,6 +150,7 @@ class PlatformProfile {
             .map((u) => CharacterUsage.fromJson(u is Map ? Map<String, dynamic>.from(u) : {}))
             .toList()
         : const [],
+    cookieSession: json['cookieSession'] as String? ?? '',
   );
 }
 
@@ -151,6 +181,12 @@ class CapcomAccount {
       return linkedPlatforms[activePlatformIndex];
     }
     return linkedPlatforms.first;
+  }
+
+  String get effectiveCookieSession {
+    final platCookie = (activePlatform?.cookieSession ?? '').trim();
+    if (platCookie.isNotEmpty) return platCookie;
+    return cookieSession.trim();
   }
 
   CapcomAccount copyWith({

@@ -31,31 +31,35 @@ class WinRateBar extends StatelessWidget {
       children: [
         if (showLabels) ...[
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                children: [
-                  Text(
-                    '${winRate.toStringAsFixed(1)}%',
-                    style: TextStyle(
-                      color: winColor,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (total > 0) ...[
-                    const SizedBox(width: 8),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                     Text(
-                      '($wins W - $losses L)',
+                      '${winRate.toStringAsFixed(1)}%',
                       style: TextStyle(
-                        color: colors.textSecondary,
-                        fontSize: 12,
+                        color: winColor,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
+                    if (total > 0)
+                      Text(
+                        '($wins W - $losses L)',
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
                   ],
-                ],
+                ),
               ),
-              if (total > 0)
+              if (total > 0) ...[
+                const SizedBox(width: 8),
                 Text(
                   '总 $total 场',
                   style: TextStyle(
@@ -63,6 +67,7 @@ class WinRateBar extends StatelessWidget {
                     fontSize: 12,
                   ),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 6),

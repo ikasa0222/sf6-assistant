@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/constants/ranks.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
@@ -8,6 +7,7 @@ import 'package:sf6_tracker/models/club_model.dart';
 import 'package:sf6_tracker/models/friend_model.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
 import 'package:sf6_tracker/services/battle_log_service.dart';
+import 'package:sf6_tracker/services/notes_service.dart';
 import 'package:sf6_tracker/ui/screens/social/player_profile_screen.dart';
 import 'package:sf6_tracker/ui/widgets/character_avatar.dart';
 import 'package:sf6_tracker/ui/widgets/rank_badge.dart';
@@ -16,12 +16,14 @@ class ClubDetailScreen extends StatefulWidget {
   final ClubModel club;
   final AuthService authService;
   final BattleLogService? battleLogService;
+  final NotesService? notesService;
 
   const ClubDetailScreen({
     super.key,
     required this.club,
     required this.authService,
     this.battleLogService,
+    this.notesService,
   });
 
   @override
@@ -42,14 +44,24 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
   }
 
   Future<void> _loadFollowed() async {
-    final ids = await StorageService.instance.getFollowedShortIds();
-    final players = await StorageService.instance.getFollowedPlayers();
-    if (mounted) {
-      setState(() {
-        _followedIds = ids;
-        _followedPlayers = players;
-      });
+    final ownerSid = (widget.authService.activePlatform?.shortId ?? '').trim();
+    if (ownerSid.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _followedIds = [];
+          _followedPlayers = [];
+        });
+      }
+      return;
     }
+    final ids = await StorageService.instance.getFollowedShortIds(ownerShortId: ownerSid);
+    final players = await StorageService.instance.getFollowedPlayers(ownerShortId: ownerSid);
+    final latestOwnerSid = (widget.authService.activePlatform?.shortId ?? '').trim();
+    if (!mounted || latestOwnerSid != ownerSid) return;
+    setState(() {
+      _followedIds = ids;
+      _followedPlayers = players;
+    });
   }
 
   bool _isMemberFollowed(ClubMember m) {
@@ -110,6 +122,8 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
         iconTheme: IconThemeData(color: colors.textPrimary),
         title: Text(
           '[${club.tag.isNotEmpty ? club.tag : "CLUB"}] ${club.clubName}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: colors.titleStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
         actions: [
@@ -174,40 +188,44 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
                   onChanged: (val) => setState(() => _searchQuery = val.trim()),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    FilterChip(
-                      label: Text('全部成员 (${club.members.length})'),
-                      selected: !_onlyOnline,
-                      onSelected: (_) => setState(() => _onlyOnline = false),
-                      selectedColor: colors.accentPrimary.withOpacity(0.18),
-                      backgroundColor: colors.bgCard,
-                      side: BorderSide(
-                        color: !_onlyOnline ? colors.accentPrimary : colors.borderSubtle,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilterChip(
+                        label: Text('全部成员 (${club.members.length})'),
+                        selected: !_onlyOnline,
+                        onSelected: (_) => setState(() => _onlyOnline = false),
+                        selectedColor: colors.accentPrimary.withOpacity(0.18),
+                        backgroundColor: colors.bgCard,
+                        side: BorderSide(
+                          color: !_onlyOnline ? colors.accentPrimary : colors.borderSubtle,
+                        ),
+                        labelStyle: TextStyle(
+                          color: !_onlyOnline ? colors.accentPrimary : colors.textSecondary,
+                          fontWeight: !_onlyOnline ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 11.5,
+                        ),
                       ),
-                      labelStyle: TextStyle(
-                        color: !_onlyOnline ? colors.accentPrimary : colors.textSecondary,
-                        fontWeight: !_onlyOnline ? FontWeight.bold : FontWeight.normal,
-                        fontSize: 11.5,
+                      FilterChip(
+                        label: Text('仅看在线 ($onlineCount)'),
+                        selected: _onlyOnline,
+                        onSelected: (_) => setState(() => _onlyOnline = true),
+                        selectedColor: colors.accentTertiary.withOpacity(0.18),
+                        backgroundColor: colors.bgCard,
+                        side: BorderSide(
+                          color: _onlyOnline ? colors.accentTertiary : colors.borderSubtle,
+                        ),
+                        labelStyle: TextStyle(
+                          color: _onlyOnline ? colors.accentTertiary : colors.textSecondary,
+                          fontWeight: _onlyOnline ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 11.5,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilterChip(
-                      label: Text('仅看在线 ($onlineCount)'),
-                      selected: _onlyOnline,
-                      onSelected: (_) => setState(() => _onlyOnline = true),
-                      selectedColor: colors.accentTertiary.withOpacity(0.18),
-                      backgroundColor: colors.bgCard,
-                      side: BorderSide(
-                        color: _onlyOnline ? colors.accentTertiary : colors.borderSubtle,
-                      ),
-                      labelStyle: TextStyle(
-                        color: _onlyOnline ? colors.accentTertiary : colors.textSecondary,
-                        fontWeight: _onlyOnline ? FontWeight.bold : FontWeight.normal,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -260,6 +278,7 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
                                 clubName: club.clubName,
                                 clubRole: m.role,
                                 authService: widget.authService,
+                                notesService: widget.notesService,
                               ),
                             ),
                           );
@@ -292,6 +311,7 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
                                     Row(
                                       children: [
                                         Flexible(
+                                          flex: 2,
                                           child: Text(
                                             m.fighterId.isNotEmpty ? m.fighterId : '格斗家_${m.shortId}',
                                             maxLines: 1,
@@ -309,64 +329,84 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
                                         ],
                                         if (isLeader) ...[
                                           const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: colors.accentSecondary.withOpacity(0.18),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: Text(
-                                              m.role.isNotEmpty ? m.role : '会长',
-                                              style: TextStyle(color: colors.accentSecondary, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                          Flexible(
+                                            flex: 1,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: colors.accentSecondary.withOpacity(0.18),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                m.role.isNotEmpty ? m.role : '会长',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(color: colors.accentSecondary, fontSize: 9.5, fontWeight: FontWeight.bold),
+                                              ),
                                             ),
                                           ),
                                         ],
                                       ],
                                     ),
-                                    const SizedBox(height: 3),
-                                    Row(
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 2,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
-                                        Container(
-                                          width: 6,
-                                          height: 6,
-                                          decoration: BoxDecoration(
-                                            color: m.isOnline ? colors.accentTertiary : colors.textTertiary,
-                                            shape: BoxShape.circle,
-                                          ),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 6,
+                                              height: 6,
+                                              decoration: BoxDecoration(
+                                                color: m.isOnline ? colors.accentTertiary : colors.textTertiary,
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Flexible(
+                                              child: Text(
+                                                m.statusText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: m.isOnline ? colors.accentTertiary : colors.textTertiary,
+                                                  fontSize: 10.5,
+                                                  fontWeight: m.isOnline ? FontWeight.bold : FontWeight.normal,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          m.statusText,
-                                          style: TextStyle(
-                                            color: m.isOnline ? colors.accentTertiary : colors.textTertiary,
-                                            fontSize: 10.5,
-                                            fontWeight: m.isOnline ? FontWeight.bold : FontWeight.normal,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
                                         Text(
                                           char.nameZh,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(color: colors.textSecondary, fontSize: 10.5),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        RankBadge(rank: rank, showIconOnly: false, scale: 0.85),
+                                        Text(
+                                          m.mr > 0 ? '${m.mr} MR' : '${m.lp} LP',
+                                          style: TextStyle(
+                                            color: isClaudeWarm ? colors.textPrimary : colors.accentPrimary,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w900,
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ],
                                 ),
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  RankBadge(rank: rank, showIconOnly: false),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    m.mr > 0 ? '${m.mr} MR' : '${m.lp} LP',
-                                    style: TextStyle(
-                                      color: isClaudeWarm ? colors.textPrimary : colors.accentPrimary,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                ],
                               ),
                               const SizedBox(width: 6),
                               IconButton(
@@ -392,7 +432,8 @@ class _ClubDetailScreenState extends State<ClubDetailScreen> {
                                     mr: m.mr,
                                     lastSeen: DateTime.now(),
                                   );
-                                  final nowFollowed = await StorageService.instance.toggleFollowPlayer(friend);
+                                  final ownerSid = widget.authService.activePlatform?.shortId;
+                                  final nowFollowed = await StorageService.instance.toggleFollowPlayer(friend, ownerShortId: ownerSid);
                                   await _loadFollowed();
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(

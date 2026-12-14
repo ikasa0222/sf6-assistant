@@ -82,7 +82,7 @@ class UserProfile {
         [],
     radarStats: json['radarStats'] != null
         ? RadarStats.fromJson(json['radarStats'] as Map<String, dynamic>)
-        : RadarStats.defaultStats(),
+        : const RadarStats.empty(),
     updatedAt: DateTime.tryParse(json['updatedAt'] ?? '') ?? DateTime.now(),
   );
 }
@@ -138,13 +138,19 @@ class RadarStats {
     required this.antiAir,
   });
 
-  factory RadarStats.defaultStats() => const RadarStats(
-    offense: 75.0,
-    defense: 70.0,
-    technique: 80.0,
-    driveGauge: 65.0,
-    antiAir: 78.0,
-  );
+  const RadarStats.empty()
+      : offense = 0.0,
+        defense = 0.0,
+        technique = 0.0,
+        driveGauge = 0.0,
+        antiAir = 0.0;
+
+  factory RadarStats.defaultStats() => const RadarStats.empty();
+
+  bool get hasData =>
+      offense > 0 || defense > 0 || technique > 0 || driveGauge > 0 || antiAir > 0;
+
+  bool get isEmpty => !hasData;
 
   Map<String, dynamic> toJson() => {
     'offense': offense,
@@ -155,10 +161,10 @@ class RadarStats {
   };
 
   factory RadarStats.fromJson(Map<String, dynamic> json) => RadarStats(
-    offense: (json['offense'] as num?)?.toDouble() ?? 70.0,
-    defense: (json['defense'] as num?)?.toDouble() ?? 70.0,
-    technique: (json['technique'] as num?)?.toDouble() ?? 70.0,
-    driveGauge: (json['driveGauge'] as num?)?.toDouble() ?? 70.0,
-    antiAir: (json['antiAir'] as num?)?.toDouble() ?? 70.0,
+    offense: (json['offense'] as num?)?.toDouble() ?? 0.0,
+    defense: (json['defense'] as num?)?.toDouble() ?? 0.0,
+    technique: (json['technique'] as num?)?.toDouble() ?? 0.0,
+    driveGauge: (json['driveGauge'] as num?)?.toDouble() ?? 0.0,
+    antiAir: (json['antiAir'] as num?)?.toDouble() ?? 0.0,
   );
 }

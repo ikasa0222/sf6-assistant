@@ -11,21 +11,28 @@ import 'package:sf6_tracker/services/auth_service.dart';
 import 'package:sf6_tracker/services/battle_log_service.dart';
 import 'package:sf6_tracker/services/stats_service.dart';
 import 'package:sf6_tracker/services/social_service.dart';
-import 'package:sf6_tracker/services/frame_data_service.dart';
 import 'package:sf6_tracker/services/notes_service.dart';
-import 'package:sf6_tracker/services/combo_service.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
+import 'package:sf6_tracker/ui/screens/auth/login_webview_screen.dart';
 import 'package:sf6_tracker/ui/screens/home/home_screen.dart';
 import 'package:sf6_tracker/ui/screens/battle_log/battle_log_screen.dart';
 import 'package:sf6_tracker/ui/screens/analytics/analytics_screen.dart';
 import 'package:sf6_tracker/ui/screens/social/social_screen.dart';
 import 'package:sf6_tracker/ui/screens/settings/settings_screen.dart';
+import 'package:sf6_tracker/core/network/capcom_sync_engine.dart';
 import 'package:sf6_tracker/services/update_service.dart';
 import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/ui/widgets/announcement_dialog.dart';
 
 class Sf6App extends StatefulWidget {
-  const Sf6App({super.key});
+  final Duration switchSyncCooldown;
+  final DateTime Function()? clock;
+
+  const Sf6App({
+    super.key,
+    this.switchSyncCooldown = const Duration(seconds: 15),
+    this.clock,
+  });
 
   @override
   State<Sf6App> createState() => _Sf6AppState();
@@ -36,18 +43,47 @@ class _Sf6AppState extends State<Sf6App> {
   final BattleLogService _battleLogService = BattleLogService();
   final StatsService _statsService = StatsService();
   final SocialService _socialService = SocialService();
-  final FrameDataService _frameDataService = FrameDataService();
   final NotesService _notesService = NotesService();
-  final ComboService _comboService = ComboService();
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   AppSettings _settings = const AppSettings();
   int _currentIndex = 0;
+  int _homeCardConfigVersion = 0;
   bool _isInitialized = false;
   DateTime? _lastBackPressTime;
+  Timer? _startupNoticeTimer;
+  Timer? _startupSyncTimer;
   Timer? _backgroundSyncTimer;
 
   String? _lastActivePlatformKey;
+  String? _lastProfileSignature;
+  int _authLoadGeneration = 0;
+  final Map<String, DateTime> _lastAutoSyncAttemptAt = {};
+  final Map<String, DateTime> _lastLoginPromptAt = {};
+  String? _pendingAutoSyncKey;
+  int _pendingAutoSyncGeneration = 0;
+
+  DateTime _now() => widget.clock?.call() ?? DateTime.now();
+
+  String _resolveEffectiveCookie(CapcomAccount? acc, PlatformProfile? plat) {
+    final platCookie = (plat?.cookieSession ?? '').trim();
+    if (platCookie.isNotEmpty) return platCookie;
+    return (acc?.cookieSession ?? '').trim();
+  }
+
+  bool _isWithinCooldown(String identityKey, DateTime now) {
+    final last = _lastAutoSyncAttemptAt[identityKey];
+    if (last == null) return false;
+    return now.difference(last) < widget.switchSyncCooldown;
+  }
+
+  String _computeIdentityKey(CapcomAccount? acc, PlatformProfile? plat) =>
+      '${acc?.id ?? ''}|${plat?.platformType.code ?? ''}|${plat?.shortId ?? ''}';
+
+  String _computeProfileSignature(CapcomAccount? acc, PlatformProfile? plat) =>
+      '${_authService.stateRevision}|${acc?.lastLoginAt.millisecondsSinceEpoch ?? 0}|${plat?.fighterId ?? ''}|${plat?.currentLp ?? 0}|${plat?.currentMr ?? 0}|${plat?.mainCharId ?? ''}|${plat?.clubName ?? ''}|${plat?.characterUsages.length ?? 0}';
 
   @override
   void initState() {
@@ -58,25 +94,28 @@ class _Sf6AppState extends State<Sf6App> {
   Future<void> _initializeApp() async {
     _settings = await StorageService.instance.getSettings();
     await _authService.initialize();
-    await _comboService.init();
 
-    _lastActivePlatformKey = '${_authService.activeAccount?.id}_${_authService.activePlatform?.shortId}';
+    _lastActivePlatformKey = _computeIdentityKey(_authService.activeAccount, _authService.activePlatform);
+    _lastProfileSignature = _computeProfileSignature(_authService.activeAccount, _authService.activePlatform);
     await _loadAllData(_authService.activePlatform);
 
     _authService.addListener(_onAuthChanged);
+    _battleLogService.addListener(_onBattleLogSyncChanged);
 
+    if (!mounted) return;
     setState(() {
       _isInitialized = true;
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Future.delayed(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      _startupNoticeTimer = Timer(const Duration(milliseconds: 600), () {
         if (mounted) {
           _checkAnnouncement();
           _checkDailyUpdate();
         }
       });
-      Future.delayed(const Duration(seconds: 4), () {
+      _startupSyncTimer = Timer(const Duration(seconds: 4), () {
         _triggerSilentBackgroundSync();
       });
       _backgroundSyncTimer = Timer.periodic(const Duration(minutes: 10), (_) {
@@ -123,8 +162,13 @@ class _Sf6AppState extends State<Sf6App> {
     }
   }
 
-  Future<void> _loadAllData(PlatformProfile? activePlatform) async {
-    if (activePlatform == null) return;
+  Future<void> _loadAllData(PlatformProfile? activePlatform, {int? generation}) async {
+    if (activePlatform == null) {
+      _battleLogService.clear();
+      _statsService.clear();
+      _socialService.clear();
+      return;
+    }
     await _battleLogService.loadRecords(
       shortId: activePlatform.shortId,
       platform: activePlatform.platformType.code,
@@ -135,44 +179,210 @@ class _Sf6AppState extends State<Sf6App> {
       clubName: activePlatform.clubName,
       characterUsages: activePlatform.characterUsages,
     );
+    if (generation != null && generation != _authLoadGeneration) return;
     await _statsService.loadStats(
       shortId: activePlatform.shortId,
       platform: activePlatform.platformType.code,
     );
+    if (generation != null && generation != _authLoadGeneration) return;
     await _socialService.loadSocialData(
       clubName: activePlatform.clubName,
       shortId: activePlatform.shortId,
+      platform: activePlatform.platformType.code,
     );
   }
 
   void _onAuthChanged() async {
-    final currentKey = '${_authService.activeAccount?.id}_${_authService.activePlatform?.shortId}';
-    if (currentKey == _lastActivePlatformKey) {
-      // Identity unchanged (data update during sync/refresh).
-      // Child screens handle their own reactive updates without tearing down the root tree.
+    final acc = _authService.activeAccount;
+    final plat = _authService.activePlatform;
+    final currentKey = _computeIdentityKey(acc, plat);
+    final currentSig = _computeProfileSignature(acc, plat);
+
+    if (currentKey != _lastActivePlatformKey) {
+      _lastActivePlatformKey = currentKey;
+      _lastProfileSignature = currentSig;
+      final gen = ++_authLoadGeneration;
+      await _loadAllData(plat, generation: gen);
+      if (!mounted || gen != _authLoadGeneration) return;
+      setState(() {});
+      unawaited(_scheduleSwitchSilentSync(acc, plat, currentKey, gen));
       return;
     }
-    _lastActivePlatformKey = currentKey;
-    await _loadAllData(_authService.activePlatform);
-    if (mounted) setState(() {});
+
+    if (currentSig != _lastProfileSignature) {
+      _lastProfileSignature = currentSig;
+      if (!_battleLogService.isBackgroundSyncing) {
+        final gen = ++_authLoadGeneration;
+        await _loadAllData(plat, generation: gen);
+        if (mounted && gen == _authLoadGeneration) setState(() {});
+      }
+    }
   }
 
-  Future<void> _triggerSilentBackgroundSync() async {
+  void _onBattleLogSyncChanged() {
     if (!mounted) return;
-    if (_authService.activePlatform == null) return;
+    if (_battleLogService.isBackgroundSyncing || CapcomSyncEngine.isSyncing) {
+      return;
+    }
+    final pendingKey = _pendingAutoSyncKey;
+    if (pendingKey == null) return;
+    final acc = _authService.activeAccount;
+    final plat = _authService.activePlatform;
+    final activeKey = _computeIdentityKey(acc, plat);
+    final pendingGen = _pendingAutoSyncGeneration;
+    _pendingAutoSyncKey = null;
+    if (activeKey == pendingKey && pendingGen == _authLoadGeneration) {
+      unawaited(
+        _triggerSilentBackgroundSync(
+          expectedIdentityKey: activeKey,
+          expectedGeneration: pendingGen,
+        ),
+      );
+    }
+  }
+
+  Future<void> _scheduleSwitchSilentSync(
+    CapcomAccount? acc,
+    PlatformProfile? plat,
+    String currentKey,
+    int generation,
+  ) async {
+    if (!mounted || generation != _authLoadGeneration) return;
+    if (acc == null || plat == null) {
+      _pendingAutoSyncKey = null;
+      return;
+    }
+    if (_resolveEffectiveCookie(acc, plat).isEmpty) {
+      _pendingAutoSyncKey = null;
+      return;
+    }
+
+    final manualScope = _authService.lastManualSyncScopeKey;
+    final manualAt = _authService.lastManualSyncAt;
+    final platScope = '${plat.platformType.code.toLowerCase()}|${plat.shortId.trim()}';
+    if (manualScope == platScope && manualAt != null) {
+      final now = _now();
+      if (now.difference(manualAt) < widget.switchSyncCooldown) {
+        final existingAttemptAt = _lastAutoSyncAttemptAt[currentKey];
+        if (existingAttemptAt == null || manualAt.isAfter(existingAttemptAt)) {
+          _lastAutoSyncAttemptAt[currentKey] = manualAt;
+        }
+      }
+    }
+
+    if (_isWithinCooldown(currentKey, _now())) {
+      return;
+    }
+
+    if (_battleLogService.isBackgroundSyncing || CapcomSyncEngine.isSyncing) {
+      _pendingAutoSyncKey = currentKey;
+      _pendingAutoSyncGeneration = generation;
+      return;
+    }
+
+    _pendingAutoSyncKey = null;
+    await _triggerSilentBackgroundSync(
+      expectedIdentityKey: currentKey,
+      expectedGeneration: generation,
+    );
+  }
+
+  Future<void> _triggerSilentBackgroundSync({
+    String? expectedIdentityKey,
+    int? expectedGeneration,
+  }) async {
+    if (!mounted) return;
+    final acc = _authService.activeAccount;
+    final plat = _authService.activePlatform;
+    if (acc == null || plat == null) return;
+
+    final identityKey = _computeIdentityKey(acc, plat);
+    if (expectedIdentityKey != null && identityKey != expectedIdentityKey) {
+      return;
+    }
+    if (expectedGeneration != null && expectedGeneration != _authLoadGeneration) {
+      return;
+    }
+    if (_resolveEffectiveCookie(acc, plat).isEmpty) {
+      return;
+    }
+
+    if (_battleLogService.isBackgroundSyncing || CapcomSyncEngine.isSyncing) {
+      if (expectedIdentityKey != null) {
+        _pendingAutoSyncKey = identityKey;
+        _pendingAutoSyncGeneration = expectedGeneration ?? _authLoadGeneration;
+      }
+      return;
+    }
+
+    final now = _now();
+    if (_isWithinCooldown(identityKey, now)) {
+      return;
+    }
+    _lastAutoSyncAttemptAt[identityKey] = now;
+
     try {
-      await _battleLogService.performBackgroundSync(
+      final res = await _battleLogService.performBackgroundSyncWithResult(
         authService: _authService,
         statsService: _statsService,
         socialService: _socialService,
       );
-    } catch (_) {}
+      if (!mounted) return;
+      final afterKey = _computeIdentityKey(
+        _authService.activeAccount,
+        _authService.activePlatform,
+      );
+      if (afterKey != identityKey) return;
+
+      if (res.needLogin) {
+        final promptNow = _now();
+        final lastPrompt = _lastLoginPromptAt[identityKey];
+        if (lastPrompt != null &&
+            promptNow.difference(lastPrompt) < const Duration(seconds: 60)) {
+          return;
+        }
+        _lastLoginPromptAt[identityKey] = promptNow;
+        final messenger = _scaffoldMessengerKey.currentState;
+        if (messenger != null) {
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(
+            SnackBar(
+              content: const Text('当前账号官方会话已过期，本地战绩仍可正常浏览；如需同步最新数据请重新登录'),
+              duration: const Duration(seconds: 4),
+              action: SnackBarAction(
+                label: '去登录',
+                onPressed: () {
+                  final nav = _navigatorKey.currentState;
+                  if (nav != null) {
+                    nav.push(
+                      MaterialPageRoute(
+                        builder: (_) => LoginWebViewScreen(
+                          authService: _authService,
+                          battleLogService: _battleLogService,
+                          initialPlatform: plat.platformType,
+                          targetAccountId: acc.id,
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      AppLogger.instance.warn('App', '后台静默同步异常: $e');
+    }
   }
 
   @override
   void dispose() {
+    _startupNoticeTimer?.cancel();
+    _startupSyncTimer?.cancel();
     _backgroundSyncTimer?.cancel();
     _authService.removeListener(_onAuthChanged);
+    _battleLogService.removeListener(_onBattleLogSyncChanged);
     super.dispose();
   }
 
@@ -186,6 +396,7 @@ class _Sf6AppState extends State<Sf6App> {
     if (!_isInitialized) {
       return MaterialApp(
         navigatorKey: _navigatorKey,
+        scaffoldMessengerKey: _scaffoldMessengerKey,
         title: '街霸6助手',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.getTheme(_settings.themeMode),
@@ -207,6 +418,7 @@ class _Sf6AppState extends State<Sf6App> {
           battleLogService: _battleLogService,
           statsService: _statsService,
           socialService: _socialService,
+          cardConfigVersion: _homeCardConfigVersion,
           onNavigateToBattleLog: () => _navigateToTab('战绩'),
           onNavigateToAnalytics: () => _navigateToTab('分析'),
         ),
@@ -242,6 +454,7 @@ class _Sf6AppState extends State<Sf6App> {
             authService: _authService,
             battleLogService: _battleLogService,
             statsService: _statsService,
+            notesService: _notesService,
           ),
         ),
       _NavigationItem(
@@ -254,6 +467,11 @@ class _Sf6AppState extends State<Sf6App> {
           socialService: _socialService,
           settings: _settings,
           onUpdateSettings: _updateSettings,
+          onHomeCardsChanged: () {
+            if (mounted) {
+              setState(() => _homeCardConfigVersion++);
+            }
+          },
         ),
       ),
     ];
@@ -263,6 +481,7 @@ class _Sf6AppState extends State<Sf6App> {
 
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       title: '街霸6助手',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.getTheme(_settings.themeMode),
@@ -469,11 +688,19 @@ class _Sf6AppState extends State<Sf6App> {
     );
   }
 
+  List<String> get _visibleTabLabels => [
+    '首页',
+    '战绩',
+    if (_settings.showMatchupAnalytics) '分析',
+    if (_settings.showFriendsClub) '社交',
+    '设置',
+  ];
+
   void _navigateToTab(String label) {
-    setState(() {
-      if (label == '战绩') _currentIndex = 1;
-      if (label == '分析') _currentIndex = 2;
-    });
+    final index = _visibleTabLabels.indexOf(label);
+    if (index >= 0) {
+      setState(() => _currentIndex = index);
+    }
   }
 }
 

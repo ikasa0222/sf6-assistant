@@ -2,10 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sf6_tracker/models/user_profile.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
-import 'package:sf6_tracker/models/battle_record.dart';
 import 'package:sf6_tracker/models/play_time_model.dart';
 import 'package:sf6_tracker/models/home_card_config.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/constants/ranks.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
@@ -28,6 +26,7 @@ class HomeScreen extends StatefulWidget {
   final BattleLogService battleLogService;
   final StatsService? statsService;
   final SocialService? socialService;
+  final int cardConfigVersion;
   final VoidCallback onNavigateToBattleLog;
   final VoidCallback onNavigateToAnalytics;
 
@@ -37,6 +36,7 @@ class HomeScreen extends StatefulWidget {
     required this.battleLogService,
     this.statsService,
     this.socialService,
+    this.cardConfigVersion = 0,
     required this.onNavigateToBattleLog,
     required this.onNavigateToAnalytics,
   });
@@ -49,7 +49,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLadderExpanded = false;
   bool _isPlayTimeExpanded = false;
   PlayTimeModel? _playTime;
-  String? _loadedShortId;
+  String? _loadedPlayTimeScopeKey;
+  DateTime? _lastProfileUpdatedAt;
+  bool _wasBackgroundSyncing = false;
   List<HomeCardConfig> _cardConfigs = HomeCardConfig.defaults;
 
   AuthService get authService => widget.authService;
@@ -62,8 +64,45 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _wasBackgroundSyncing = battleLogService.isBackgroundSyncing;
+    _lastProfileUpdatedAt = battleLogService.userProfile?.updatedAt;
+    battleLogService.addListener(_onBattleLogChanged);
     _fetchPlayTime();
     _loadCardConfigs();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.battleLogService != widget.battleLogService) {
+      oldWidget.battleLogService.removeListener(_onBattleLogChanged);
+      _wasBackgroundSyncing = widget.battleLogService.isBackgroundSyncing;
+      _lastProfileUpdatedAt = widget.battleLogService.userProfile?.updatedAt;
+      widget.battleLogService.addListener(_onBattleLogChanged);
+    }
+    if (oldWidget.cardConfigVersion != widget.cardConfigVersion) {
+      _loadCardConfigs();
+    }
+  }
+
+  @override
+  void dispose() {
+    battleLogService.removeListener(_onBattleLogChanged);
+    super.dispose();
+  }
+
+  void _onBattleLogChanged() {
+    final currentSyncing = battleLogService.isBackgroundSyncing;
+    final currentUpdatedAt = battleLogService.userProfile?.updatedAt;
+    final syncJustFinished = _wasBackgroundSyncing && !currentSyncing;
+    final profileUpdated = currentUpdatedAt != null && currentUpdatedAt != _lastProfileUpdatedAt;
+    _wasBackgroundSyncing = currentSyncing;
+    if (syncJustFinished || profileUpdated) {
+      _lastProfileUpdatedAt = currentUpdatedAt;
+      _fetchPlayTime();
+    } else if (currentUpdatedAt == null) {
+      _lastProfileUpdatedAt = null;
+    }
   }
 
   Future<void> _loadCardConfigs() async {
@@ -77,12 +116,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _fetchPlayTime() async {
     final sid = authService.activePlatform?.shortId ?? battleLogService.userProfile?.shortId;
+    final plat = authService.activePlatform?.platformType.code ?? battleLogService.userProfile?.platform;
+    final scopeKey = '${sid ?? ''}_${plat ?? ''}';
     if (sid != null && sid.isNotEmpty) {
-      final json = await StorageService.instance.getPlayTimeJson(sid);
+      final json = await StorageService.instance.getPlayTimeJson(sid, platform: plat);
       if (mounted) {
+        final latestSid = authService.activePlatform?.shortId ?? battleLogService.userProfile?.shortId;
+        final latestPlat = authService.activePlatform?.platformType.code ?? battleLogService.userProfile?.platform;
+        if (latestSid != sid || latestPlat != plat) return;
         setState(() {
           _playTime = json != null ? PlayTimeModel.fromJson(json) : null;
-          _loadedShortId = sid;
+          _loadedPlayTimeScopeKey = scopeKey;
+        });
+      }
+    } else {
+      if (mounted && (_playTime != null || _loadedPlayTimeScopeKey != null)) {
+        setState(() {
+          _playTime = null;
+          _loadedPlayTimeScopeKey = null;
         });
       }
     }
@@ -135,7 +186,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final activePlatform = authService.activePlatform;
         final profile = battleLogService.userProfile;
         final currentSid = activePlatform?.shortId ?? profile?.shortId;
-        if (currentSid != null && currentSid.isNotEmpty && currentSid != _loadedShortId) {
+        final currentPlat = activePlatform?.platformType.code ?? profile?.platform;
+        final currentScopeKey = (currentSid != null && currentSid.isNotEmpty)
+            ? '${currentSid}_${currentPlat ?? ''}'
+            : '';
+        if (currentScopeKey != (_loadedPlayTimeScopeKey ?? '')) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _fetchPlayTime();
           });
@@ -191,7 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: colors.accentPrimary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       elevation: 4,
@@ -201,7 +256,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => LoginWebViewScreen(authService: authService),
+                          builder: (_) => LoginWebViewScreen(
+                            authService: authService,
+                            battleLogService: battleLogService,
+                          ),
                         ),
                       );
                     },
@@ -445,7 +503,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final currentMainCharId = profile?.mainCharacterId.isNotEmpty == true
         ? profile!.mainCharacterId
-        : (mainChar?.id.isNotEmpty == true ? mainChar!.id : (platform?.mainCharId ?? 'luke'));
+        : (mainChar?.id.isNotEmpty == true
+            ? mainChar!.id
+            : (platform?.mainCharId.isNotEmpty == true ? platform!.mainCharId : 'ryu'));
+    final resolvedHeroChar = (mainChar != null && mainChar.id != 'unknown')
+        ? mainChar
+        : (Sf6Characters.getById(currentMainCharId).id != 'unknown'
+            ? Sf6Characters.getById(currentMainCharId)
+            : Sf6Characters.getById('ryu'));
 
     int lp = profile?.lp ?? platform?.currentLp ?? 0;
     int mr = profile?.mr ?? platform?.currentMr ?? 0;
@@ -528,7 +593,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -538,6 +606,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           child: Text(
                             profile?.title ?? 'Street Fighter',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: colors.accentSecondary,
                               fontSize: 11,
@@ -545,16 +615,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                         ),
-                        if (profile != null && profile.clubName.isNotEmpty) ...[
-                          const SizedBox(width: 6),
+                        if (profile != null && profile.clubName.isNotEmpty)
                           Text(
                             '[${profile.clubName}]',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: colors.textSecondary,
                               fontSize: 11,
                             ),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -576,21 +646,19 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '目标: ${rank.nextRankName}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
+                      Text(
+                        '目标: ${rank.nextRankName}',
+                        style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.bold),
                       ),
-                      const SizedBox(width: 8),
                       Text(
                         rank.tier.index <= RankTier.gold.index
-                            ? '还差 $neededLp LP (约 ${(neededLp / 50).ceil()} 场净胜 • 连胜加速)'
-                            : '还差 $neededLp LP (约 ${(neededLp / 50).ceil()} 场净胜)',
+                            ? '还差 $neededLp LP (约按每场 +50 LP 估算 ${(neededLp / 50).ceil()} 场净胜 • 连胜加速)'
+                            : '还差 $neededLp LP (约按每场 +50 LP 估算 ${(neededLp / 50).ceil()} 场净胜)',
                         style: TextStyle(color: colors.accentSecondary, fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -615,23 +683,28 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('主玩角色', style: TextStyle(color: colors.textTertiary, fontSize: 11)),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${mainChar?.nameZh ?? "特瑞"} (${mainChar?.archetype ?? "突进压制型"})',
-                    style: TextStyle(
-                      color: colors.textPrimary,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                      fontFamily: colors.titleFontFamily,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('主玩角色', style: TextStyle(color: colors.textTertiary, fontSize: 11)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${resolvedHeroChar.nameZh} (${resolvedHeroChar.archetype})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.textPrimary,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        fontFamily: colors.titleFontFamily,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              if (profile?.globalRank != null)
+              if (profile?.globalRank != null) ...[
+                const SizedBox(width: 8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -647,6 +720,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
+              ],
             ],
           ),
         ],
@@ -671,16 +745,22 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                '近期状态 (最近 20 场)',
-                style: colors.titleStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  '近期状态 (最近 20 场)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: colors.titleStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: onNavigateToBattleLog,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       '查看战绩库',
@@ -827,22 +907,46 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '战斗六维能力评估 (Playstyle)',
+            '战斗五维能力评估 (Playstyle)',
             style: colors.titleStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
             ),
           ),
           const SizedBox(height: 12),
-          _buildRadarBar('压制进攻 (Offense)', stats.offense, cOffense),
-          const SizedBox(height: 8),
-          _buildRadarBar('确反防守 (Defense)', stats.defense, cDefense),
-          const SizedBox(height: 8),
-          _buildRadarBar('精准对空 (Anti-Air)', stats.antiAir, cAntiAir),
-          const SizedBox(height: 8),
-          _buildRadarBar('斗气管理 (Drive Control)', stats.driveGauge, cDrive),
-          const SizedBox(height: 8),
-          _buildRadarBar('连段技术 (Technique)', stats.technique, cTech),
+          if (!stats.hasData)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+              decoration: BoxDecoration(
+                color: colors.bgSecondary.withOpacity(0.45),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: colors.borderSubtle.withOpacity(0.5)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.radar_outlined, color: colors.textTertiary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '暂无五维能力评估数据，请通过官方网页登录并同步 Buckler 实战数据后查看',
+                      style: TextStyle(color: colors.textSecondary, fontSize: 12, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            _buildRadarBar('压制进攻 (Offense)', stats.offense, cOffense),
+            const SizedBox(height: 8),
+            _buildRadarBar('确反防守 (Defense)', stats.defense, cDefense),
+            const SizedBox(height: 8),
+            _buildRadarBar('精准对空 (Anti-Air)', stats.antiAir, cAntiAir),
+            const SizedBox(height: 8),
+            _buildRadarBar('斗气管理 (Drive Control)', stats.driveGauge, cDrive),
+            const SizedBox(height: 8),
+            _buildRadarBar('连段技术 (Technique)', stats.technique, cTech),
+          ],
         ],
       ),
     );
@@ -888,345 +992,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showQuickBindDialog(BuildContext context) {
-    final colors = context.themeColors;
-    final controller = TextEditingController(text: '');
-    final nameController = TextEditingController();
-    final lpController = TextEditingController(text: '18000');
-    final mrController = TextEditingController(text: '0');
-    PlatformType selectedPlatform = PlatformType.steam;
-
     showDialog(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: colors.bgCardSolid,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: Row(
-                children: [
-                  Icon(Icons.person_add, color: colors.accentPrimary),
-                  const SizedBox(width: 8),
-                  Text('绑定玩家 Short ID / 链接', style: colors.titleStyle(color: colors.textPrimary, fontSize: 16)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '输入 10 位 Short ID 或直接粘贴个人主页 URL：',
-                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: controller,
-                      decoration: const InputDecoration(
-                        labelText: 'Short ID 或个人主页网址',
-                        hintText: '例如 1234567890 或 https://.../profile/1234567890',
-                      ),
-                      onChanged: (val) {
-                        final reg = RegExp(r'/profile/(\d+)');
-                        final match = reg.firstMatch(val);
-                        if (match != null) {
-                          controller.text = match.group(1)!;
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        hintText: '输入你的游戏内昵称 (如留空默认使用Short ID)',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '当前 LP 积分',
-                              hintText: '18000',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '当前 MR 评分 (非大师填 0)',
-                              hintText: '0',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: colors.accentPrimary.withOpacity(0.3),
-                          backgroundColor: colors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? colors.accentPrimary : colors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: Text('取消', style: TextStyle(color: colors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: colors.accentPrimary),
-                  onPressed: () async {
-                    String input = controller.text.trim();
-                    final reg = RegExp(r'(\d{8,12})');
-                    final match = reg.firstMatch(input);
-                    final extractedId = match != null ? match.group(1)! : input;
-                    final lpVal = int.tryParse(lpController.text.trim()) ?? 18000;
-                    final mrVal = int.tryParse(mrController.text.trim()) ?? 0;
-                    final fighterName = nameController.text.trim().isNotEmpty
-                        ? nameController.text.trim()
-                        : '玩家_$extractedId';
-
-                    if (extractedId.isNotEmpty) {
-                      await authService.addAccountFromShortId(
-                        shortId: extractedId,
-                        fighterId: fighterName,
-                        platformType: selectedPlatform,
-                        lp: lpVal,
-                        mr: mrVal,
-                      );
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('已成功绑定玩家: $fighterName (Short ID: $extractedId)')),
-                        );
-                      }
-                    }
-                  },
-                  child: const Text('确认绑定', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _HomeQuickBindDialog(authService: authService),
     );
   }
 
   void _showEditProfileDialog(BuildContext context) {
-    final colors = context.themeColors;
-    final activePlat = authService.activePlatform;
-    final nameController = TextEditingController(text: activePlat?.fighterId ?? 'SF6_Player');
-    final shortIdController = TextEditingController(text: activePlat?.shortId ?? '');
-    final lpController = TextEditingController(text: '${activePlat?.currentLp ?? 0}');
-    final mrController = TextEditingController(text: '${activePlat?.currentMr ?? 0}');
-    PlatformType selectedPlatform = activePlat?.platformType ?? PlatformType.steam;
-
-    String selectedMainCharId = activePlat?.mainCharId.isNotEmpty == true
-        ? activePlat!.mainCharId
-        : (battleLogService.userProfile?.mainCharacterId.isNotEmpty == true
-            ? battleLogService.userProfile!.mainCharacterId
-            : 'elena');
-
     showDialog(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: colors.bgCardSolid,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: Row(
-                children: [
-                  Icon(Icons.edit, color: colors.accentPrimary),
-                  const SizedBox(width: 8),
-                  Text('修改玩家资料与主用角色', style: colors.titleStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: InputDecoration(
-                        labelText: '玩家昵称 (Fighter ID)',
-                        prefixIcon: Icon(Icons.person, size: 20, color: colors.accentPrimary),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: shortIdController,
-                      decoration: InputDecoration(
-                        labelText: 'Short ID (个人主页 10 位识别码)',
-                        prefixIcon: Icon(Icons.tag, size: 20, color: colors.accentSecondary),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text('选择主玩角色 (Main Character)：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: colors.bgSecondary,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: colors.borderSubtle),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: selectedMainCharId,
-                          isExpanded: true,
-                          dropdownColor: colors.bgCardSolid,
-                          items: Sf6Characters.all.map((c) {
-                            return DropdownMenuItem<String>(
-                              value: c.id,
-                              child: Row(
-                                children: [
-                                  CharacterAvatar(characterId: c.id, size: 26, showBorder: false),
-                                  const SizedBox(width: 8),
-                                  Text(c.nameZh, style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      '(${c.archetype})',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: colors.textTertiary, fontSize: 10),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setDialogState(() {
-                                selectedMainCharId = val;
-                                final usages = battleLogService.userProfile?.characterUsages ?? [];
-                                final match = usages.where((u) => u.characterId.toLowerCase() == val.toLowerCase()).toList();
-                                if (match.isNotEmpty && (match.first.lp > 0 || match.first.mr > 0)) {
-                                  lpController.text = '${match.first.lp}';
-                                  mrController.text = '${match.first.mr}';
-                                }
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lpController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '当前 LP 积分'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: mrController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '当前 MR 评分'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: PlatformType.values.map((p) {
-                        final isSelected = selectedPlatform == p;
-                        return ChoiceChip(
-                          label: Text(p.displayName),
-                          selected: isSelected,
-                          onSelected: (_) => setDialogState(() => selectedPlatform = p),
-                          selectedColor: colors.accentPrimary.withOpacity(0.3),
-                          backgroundColor: colors.bgSecondary,
-                          labelStyle: TextStyle(
-                            color: isSelected ? colors.accentPrimary : colors.textSecondary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: Text('取消', style: TextStyle(color: colors.textSecondary)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: colors.accentPrimary),
-                  onPressed: () async {
-                    final newName = nameController.text.trim().isNotEmpty ? nameController.text.trim() : (activePlat?.fighterId ?? 'SF6_Player');
-                    final newSid = shortIdController.text.trim().isNotEmpty ? shortIdController.text.trim() : (activePlat?.shortId ?? '');
-                    final newLp = int.tryParse(lpController.text.trim()) ?? (activePlat?.currentLp ?? 0);
-                    final newMr = int.tryParse(mrController.text.trim()) ?? (activePlat?.currentMr ?? 0);
-
-                    await authService.updateActiveProfile(
-                      fighterId: newName,
-                      shortId: newSid,
-                      platformType: selectedPlatform,
-                      lp: newLp,
-                      mr: newMr,
-                      mainCharId: selectedMainCharId,
-                    );
-
-                    await battleLogService.loadRecords(
-                      shortId: newSid,
-                      platform: selectedPlatform.code,
-                      fighterId: newName,
-                      lp: newLp,
-                      mr: newMr,
-                      mainCharId: selectedMainCharId,
-                    );
-
-                    if (dialogContext.mounted) Navigator.pop(dialogContext);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已成功更新玩家档案：$newName (Short ID: $newSid)'), backgroundColor: colors.winGreen),
-                      );
-                    }
-                  },
-                  child: const Text('保存修改', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _HomeEditProfileDialog(
+        authService: authService,
+        battleLogService: battleLogService,
+      ),
     );
   }
 
@@ -1268,21 +1046,30 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.military_tech, color: colors.accentPrimary, size: 18),
-                  const SizedBox(width: 6),
-                  Text(
-                    '各角色独立段位与积分榜',
-                    style: colors.titleStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.military_tech, color: colors.accentPrimary, size: 18),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '各角色独立段位与积分榜',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: colors.titleStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '共 ${usages.length} 位已排位角色',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: colors.textTertiary, fontSize: 11),
               ),
             ],
@@ -1318,19 +1105,29 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           CharacterAvatar(characterId: char.id, size: 28),
                           const SizedBox(width: 8),
-                          Text('设为当前主玩角色？', style: TextStyle(color: colors.textPrimary, fontSize: 16)),
+                          Expanded(
+                            child: Text(
+                              '设为当前主玩角色？',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: colors.textPrimary, fontSize: 16),
+                            ),
+                          ),
                         ],
                       ),
                       content: Text(
-                        '是否将主用角色切换为「${char.nameZh}」，并同步更新主页积分为 ${u.lp} LP (${u.mr > 0 ? "$u.mr MR" : "大师未定"})？',
+                        '是否将主用角色切换为「${char.nameZh}」，并同步更新主页积分为 ${u.lp} LP (${u.mr > 0 ? "${u.mr} MR" : "大师未定"})？',
                         style: TextStyle(color: colors.textSecondary, fontSize: 13, height: 1.5),
                       ),
                       actions: [
                         TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('取消', style: TextStyle(color: colors.textSecondary))),
                         ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: colors.accentPrimary),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: colors.accentPrimary,
+                            foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                          ),
                           onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text('立即切换', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          child: const Text('立即切换', style: TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ],
                     ),
@@ -1345,15 +1142,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       lp: u.lp > 0 ? u.lp : fallbackLp,
                       mr: u.mr,
                       mainCharId: char.id,
-                    );
-                    await battleLogService.loadRecords(
-                      shortId: activePlat.shortId,
-                      platform: activePlat.platformType.code,
-                      fighterId: activePlat.fighterId,
-                      lp: u.lp > 0 ? u.lp : fallbackLp,
-                      mr: u.mr,
-                      mainCharId: char.id,
-                      characterUsages: usages,
+                      clubName: activePlat.clubName,
+                      characterUsages: activePlat.characterUsages,
                     );
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1381,13 +1171,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             // 第 1 行：角色名称与主玩标签
                             Row(
                               children: [
-                                Text(
-                                  char.nameZh,
-                                  style: TextStyle(
-                                    color: colors.textPrimary,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                    fontFamily: colors.titleFontFamily,
+                                Flexible(
+                                  child: Text(
+                                    char.nameZh,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: colors.textPrimary,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      fontFamily: colors.titleFontFamily,
+                                    ),
                                   ),
                                 ),
                                 if (isCurrent) ...[
@@ -1490,19 +1284,26 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.pie_chart_outline, color: colors.accentPrimary, size: 18),
-                  const SizedBox(width: 8),
-                  Text(
-                    '最爱内容 / 游玩时长',
-                    style: colors.titleStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.pie_chart_outline, color: colors.accentPrimary, size: 18),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '最爱内容 / 游玩时长',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: colors.titleStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               if (pt.totalSeconds > 0)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1864,7 +1665,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     final acc = accounts[idx];
                     final isActive = acc.id == activeId;
                     final plat = acc.activePlatform;
-                    final charId = plat?.mainCharId.isNotEmpty == true ? plat!.mainCharId : 'luke';
+                    final charId = plat?.mainCharId.isNotEmpty == true ? plat!.mainCharId : 'ryu';
                     final lp = plat?.currentLp ?? 0;
                     final mr = plat?.currentMr ?? 0;
                     final name = plat?.fighterId.isNotEmpty == true ? plat!.fighterId : acc.displayName;
@@ -1875,23 +1676,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTap: () async {
                         if (!isActive) {
                           await authService.switchAccount(acc.id);
-                          final plat = authService.activePlatform;
-                          if (plat != null) {
-                            await battleLogService.loadRecords(
-                              shortId: plat.shortId,
-                              platform: plat.platformType.code,
-                              fighterId: plat.fighterId,
-                              lp: plat.currentLp,
-                              mr: plat.currentMr,
-                              mainCharId: plat.mainCharId,
-                              clubName: plat.clubName,
-                              characterUsages: plat.characterUsages,
-                            );
-                            await statsService?.loadStats(
-                              shortId: plat.shortId,
-                              platform: plat.platformType.code,
-                            );
-                          }
                           _fetchPlayTime();
                         }
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -1937,9 +1721,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                             color: colors.accentPrimary,
                                             borderRadius: BorderRadius.circular(4),
                                           ),
-                                          child: const Text(
+                                          child: Text(
                                             '当前使用',
-                                            style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                            style: TextStyle(
+                                              color: colors.isClaudeWarm ? Colors.white : Colors.black,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -2053,7 +1841,12 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  CharacterAvatar(characterId: profile?.mainCharacterId ?? 'terry', size: 70),
+                  CharacterAvatar(
+                    characterId: profile?.mainCharacterId.isNotEmpty == true
+                        ? profile!.mainCharacterId
+                        : (platform?.mainCharId.isNotEmpty == true ? platform!.mainCharId : 'ryu'),
+                    size: 70,
+                  ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -2113,15 +1906,28 @@ class _HomeScreenState extends State<HomeScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  icon: const Icon(Icons.copy, color: Colors.white),
-                  label: const Text('复制文字战绩名片 (可直接发送到群聊)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(backgroundColor: colors.accentPrimary),
+                  icon: const Icon(Icons.copy),
+                  label: const Text('复制文字战绩名片 (可直接发送到群聊)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.accentPrimary,
+                    foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+                  ),
                   onPressed: () {
+                    final resolvedShareChar = (mainChar != null && mainChar.id != 'unknown')
+                        ? mainChar
+                        : Sf6Characters.getById(
+                            profile?.mainCharacterId.isNotEmpty == true
+                                ? profile!.mainCharacterId
+                                : (platform?.mainCharId.isNotEmpty == true ? platform!.mainCharId : 'ryu'),
+                          );
+                    final shareCharName = resolvedShareChar.id != 'unknown'
+                        ? resolvedShareChar.nameZh
+                        : Sf6Characters.getById('ryu').nameZh;
                     final text = '【街霸6 玩家战绩名片】\n'
                         '玩家昵称: $fighterName\n'
                         'Short ID: $sid\n'
                         '官方段位: ${rank.displayName} ($lp LP)\n'
-                        '主玩角色: ${mainChar?.nameZh ?? "特瑞"}\n'
+                        '主玩角色: $shareCharName\n'
                         '所属战队: [$club]\n'
                         '综合胜率: ${winRate.toStringAsFixed(1)}% (共 $total 局)\n'
                         'Generated by SF6 Fighter Tracker';
@@ -2137,6 +1943,415 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _HomeQuickBindDialog extends StatefulWidget {
+  final AuthService authService;
+
+  const _HomeQuickBindDialog({required this.authService});
+
+  @override
+  State<_HomeQuickBindDialog> createState() => _HomeQuickBindDialogState();
+}
+
+class _HomeQuickBindDialogState extends State<_HomeQuickBindDialog> {
+  final TextEditingController _controller = TextEditingController();
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _lpController = TextEditingController(text: '0');
+  final TextEditingController _mrController = TextEditingController(text: '0');
+  PlatformType _selectedPlatform = PlatformType.steam;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _nameController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final onAccent = colors.isClaudeWarm ? Colors.white : Colors.black;
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Row(
+        children: [
+          Icon(Icons.person_add, color: colors.accentPrimary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '绑定玩家 Short ID / 链接',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: colors.titleStyle(color: colors.textPrimary, fontSize: 16),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '输入 10 位 Short ID 或直接粘贴个人主页 URL：',
+              style: TextStyle(color: colors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              decoration: const InputDecoration(
+                labelText: 'Short ID 或个人主页网址',
+                hintText: '例如 1234567890 或 https://.../profile/1234567890',
+              ),
+              onChanged: (val) {
+                final reg = RegExp(r'/profile/(\d+)');
+                final match = reg.firstMatch(val);
+                if (match != null) {
+                  _controller.text = match.group(1)!;
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                hintText: '输入你的游戏内昵称 (如留空默认使用Short ID)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '当前 LP 积分',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '当前 MR 评分 (非大师填 0)',
+                      hintText: '0',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: colors.accentPrimary.withOpacity(0.3),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? colors.accentPrimary : colors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: onAccent,
+          ),
+          onPressed: () async {
+            final input = _controller.text.trim();
+            final reg = RegExp(r'(\d{8,12})');
+            final match = reg.firstMatch(input);
+            final extractedId = match != null ? match.group(1)! : input;
+            if (!RegExp(r'^\d{8,12}$').hasMatch(extractedId)) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('请输入有效的 8-12 位数字 Short ID 或个人主页 URL')),
+                );
+              }
+              return;
+            }
+            final lpVal = int.tryParse(_lpController.text.trim()) ?? 0;
+            final mrVal = int.tryParse(_mrController.text.trim()) ?? 0;
+            final fighterName = _nameController.text.trim().isNotEmpty
+                ? _nameController.text.trim()
+                : '玩家_$extractedId';
+
+            await widget.authService.addAccountFromShortId(
+              shortId: extractedId,
+              fighterId: fighterName,
+              platformType: _selectedPlatform,
+              lp: lpVal,
+              mr: mrVal,
+            );
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('已成功绑定玩家: $fighterName (Short ID: $extractedId)')),
+            );
+          },
+          child: const Text('确认绑定', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
+  }
+}
+
+class _HomeEditProfileDialog extends StatefulWidget {
+  final AuthService authService;
+  final BattleLogService battleLogService;
+
+  const _HomeEditProfileDialog({
+    required this.authService,
+    required this.battleLogService,
+  });
+
+  @override
+  State<_HomeEditProfileDialog> createState() => _HomeEditProfileDialogState();
+}
+
+class _HomeEditProfileDialogState extends State<_HomeEditProfileDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _shortIdController;
+  late final TextEditingController _lpController;
+  late final TextEditingController _mrController;
+  late PlatformType _selectedPlatform;
+  late String _selectedMainCharId;
+
+  @override
+  void initState() {
+    super.initState();
+    final activePlat = widget.authService.activePlatform;
+    _nameController = TextEditingController(text: activePlat?.fighterId ?? '');
+    _shortIdController = TextEditingController(text: activePlat?.shortId ?? '');
+    _lpController = TextEditingController(text: '${activePlat?.currentLp ?? 0}');
+    _mrController = TextEditingController(text: '${activePlat?.currentMr ?? 0}');
+    _selectedPlatform = activePlat?.platformType ?? PlatformType.steam;
+
+    final rawChar = activePlat?.mainCharId.isNotEmpty == true
+        ? activePlat!.mainCharId
+        : (widget.battleLogService.userProfile?.mainCharacterId.isNotEmpty == true
+            ? widget.battleLogService.userProfile!.mainCharacterId
+            : 'ryu');
+    _selectedMainCharId = Sf6Characters.all.any((c) => c.id == rawChar) ? rawChar : 'ryu';
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _shortIdController.dispose();
+    _lpController.dispose();
+    _mrController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.themeColors;
+    final activePlat = widget.authService.activePlatform;
+    final guardedCharId = Sf6Characters.all.any((c) => c.id == _selectedMainCharId)
+        ? _selectedMainCharId
+        : 'ryu';
+
+    return AlertDialog(
+      backgroundColor: colors.bgCardSolid,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Row(
+        children: [
+          Icon(Icons.edit, color: colors.accentPrimary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '修改玩家资料与主用角色',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: colors.titleStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameController,
+              decoration: InputDecoration(
+                labelText: '玩家昵称 (Fighter ID)',
+                prefixIcon: Icon(Icons.person, size: 20, color: colors.accentPrimary),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _shortIdController,
+              decoration: InputDecoration(
+                labelText: 'Short ID (个人主页 10 位识别码)',
+                prefixIcon: Icon(Icons.tag, size: 20, color: colors.accentSecondary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('选择主玩角色 (Main Character)：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(
+                color: colors.bgSecondary,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: colors.borderSubtle),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: guardedCharId,
+                  isExpanded: true,
+                  dropdownColor: colors.bgCardSolid,
+                  items: Sf6Characters.all.map((c) {
+                    return DropdownMenuItem<String>(
+                      value: c.id,
+                      child: Row(
+                        children: [
+                          CharacterAvatar(characterId: c.id, size: 26, showBorder: false),
+                          const SizedBox(width: 8),
+                          Text(c.nameZh, style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '(${c.archetype})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: colors.textTertiary, fontSize: 10),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setState(() {
+                        _selectedMainCharId = val;
+                        final usages = widget.battleLogService.userProfile?.characterUsages ?? [];
+                        final match = usages.where((u) => u.characterId.toLowerCase() == val.toLowerCase()).toList();
+                        if (match.isNotEmpty && (match.first.lp > 0 || match.first.mr > 0)) {
+                          _lpController.text = '${match.first.lp}';
+                          _mrController.text = '${match.first.mr}';
+                        }
+                      });
+                    }
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _lpController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: '当前 LP 积分'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _mrController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: '当前 MR 评分'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('选择游玩平台：', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: PlatformType.values.map((p) {
+                final isSelected = _selectedPlatform == p;
+                return ChoiceChip(
+                  label: Text(p.displayName),
+                  selected: isSelected,
+                  onSelected: (_) => setState(() => _selectedPlatform = p),
+                  selectedColor: colors.accentPrimary.withOpacity(0.3),
+                  backgroundColor: colors.bgSecondary,
+                  labelStyle: TextStyle(
+                    color: isSelected ? colors.accentPrimary : colors.textSecondary,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: colors.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: colors.accentPrimary,
+            foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
+          ),
+          onPressed: () async {
+            final newSid = _shortIdController.text.trim().isNotEmpty ? _shortIdController.text.trim() : (activePlat?.shortId ?? '');
+            final newName = _nameController.text.trim().isNotEmpty
+                ? _nameController.text.trim()
+                : (activePlat?.fighterId.isNotEmpty == true ? activePlat!.fighterId : (newSid.isNotEmpty ? '玩家_$newSid' : '未命名玩家'));
+            final newLp = int.tryParse(_lpController.text.trim()) ?? (activePlat?.currentLp ?? 0);
+            final newMr = int.tryParse(_mrController.text.trim()) ?? (activePlat?.currentMr ?? 0);
+
+            await widget.authService.updateActiveProfile(
+              fighterId: newName,
+              shortId: newSid,
+              platformType: _selectedPlatform,
+              lp: newLp,
+              mr: newMr,
+              mainCharId: guardedCharId,
+              clubName: activePlat?.clubName,
+              characterUsages: activePlat?.characterUsages,
+            );
+
+            if (!context.mounted) return;
+            Navigator.pop(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('已成功更新玩家档案：$newName (Short ID: $newSid)'), backgroundColor: colors.winGreen),
+            );
+          },
+          child: const Text('保存修改', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
     );
   }
 }

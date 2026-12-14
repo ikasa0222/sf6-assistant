@@ -20,7 +20,8 @@ class ShareBattleCard extends StatelessWidget {
     final myChar = Sf6Characters.getById(r.playerCharacterId);
 
     return Container(
-      width: 360,
+      constraints: const BoxConstraints(maxWidth: 360),
+      width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: colors.bgCard,
@@ -44,26 +45,37 @@ class ShareBattleCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: colors.accentPrimary,
-                      borderRadius: BorderRadius.circular(4),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: colors.accentPrimary,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        'SF6',
+                        style: TextStyle(
+                          color: colors.isClaudeWarm ? Colors.white : Colors.black,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
-                    child: const Text(
-                      'SF6',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'STREET FIGHTER 6 战报',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'STREET FIGHTER 6 战报',
-                    style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 12),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 timeStr,
                 style: TextStyle(color: colors.textSecondary, fontSize: 10),
@@ -97,52 +109,82 @@ class ShareBattleCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              Column(
-                children: [
-                  CharacterAvatar(characterId: r.playerCharacterId, size: 64),
-                  const SizedBox(height: 8),
-                  Text(
-                    myChar.nameZh,
-                    style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                  Text(
-                    r.playerCurrentMr != null ? '${r.playerCurrentMr} MR' : '${r.playerCurrentLp} LP',
-                    style: TextStyle(color: colors.rankMaster, fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-              Column(
-                children: [
-                  Text(
-                    '${r.playerScore} : ${r.opponentScore}',
-                    style: TextStyle(
-                      color: colors.textPrimary,
-                      fontSize: 32,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2,
+              Expanded(
+                flex: 3,
+                child: Column(
+                  children: [
+                    CharacterAvatar(characterId: r.playerCharacterId, size: 64),
+                    const SizedBox(height: 8),
+                    Text(
+                      myChar.nameZh,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
                     ),
-                  ),
-                  Text(
-                    'FINAL SCORE',
-                    style: TextStyle(color: colors.textSecondary, fontSize: 10, fontWeight: FontWeight.w600),
-                  ),
-                ],
+                    Text(
+                      (r.playerCurrentMr ?? 0) > 0
+                          ? '${r.playerCurrentMr} MR'
+                          : (r.playerCurrentLp != null ? '${r.playerCurrentLp} LP' : '积分未记录'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.rankMaster, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
               ),
-              Column(
-                children: [
-                  CharacterAvatar(characterId: r.opponentCharacterId, size: 64),
-                  const SizedBox(height: 8),
-                  Text(
-                    oppChar.nameZh,
-                    style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
+              Flexible(
+                flex: 2,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Column(
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${r.playerScore} : ${r.opponentScore}',
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 32,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'FINAL SCORE',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: colors.textSecondary, fontSize: 10, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ),
-                  Text(
-                    r.opponentFighterId,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: colors.textSecondary, fontSize: 11),
-                  ),
-                ],
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  children: [
+                    CharacterAvatar(characterId: r.opponentCharacterId, size: 64),
+                    const SizedBox(height: 8),
+                    Text(
+                      oppChar.nameZh,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    Text(
+                      r.opponentFighterId,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.textSecondary, fontSize: 11),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -160,14 +202,18 @@ class ShareBattleCard extends StatelessWidget {
                 children: [
                   Icon(Icons.videocam, color: colors.accentPrimary, size: 16),
                   const SizedBox(width: 8),
-                  Text(
-                    'REPLAY CODE: ${r.replayCode}',
-                    style: TextStyle(
-                      color: colors.accentPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1,
-                      fontFamily: 'monospace',
+                  Flexible(
+                    child: Text(
+                      'REPLAY CODE: ${r.replayCode}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.accentPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                        fontFamily: 'monospace',
+                      ),
                     ),
                   ),
                 ],
@@ -177,6 +223,9 @@ class ShareBattleCard extends StatelessWidget {
           ],
           Text(
             'Generated by SF6 Fighter Companion App',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(color: colors.textSecondary, fontSize: 10),
           ),
         ],

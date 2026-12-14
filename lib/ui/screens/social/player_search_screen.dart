@@ -1,5 +1,4 @@
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
-import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,10 +8,11 @@ import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/constants/ranks.dart';
 import 'package:sf6_tracker/core/network/next_data_parser.dart';
 import 'package:sf6_tracker/core/storage/database_helper.dart';
+import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
-import 'package:sf6_tracker/models/friend_model.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
 import 'package:sf6_tracker/services/battle_log_service.dart';
+import 'package:sf6_tracker/services/notes_service.dart';
 import 'package:sf6_tracker/services/social_service.dart';
 import 'package:sf6_tracker/ui/screens/social/player_profile_screen.dart';
 import 'package:sf6_tracker/ui/widgets/character_avatar.dart';
@@ -46,12 +46,14 @@ class PlayerSearchScreen extends StatefulWidget {
   final AuthService? authService;
   final SocialService socialService;
   final BattleLogService? battleLogService;
+  final NotesService? notesService;
 
   const PlayerSearchScreen({
     super.key,
     this.authService,
     required this.socialService,
     this.battleLogService,
+    this.notesService,
   });
 
   @override
@@ -92,7 +94,9 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
       final prefs = await SharedPreferences.getInstance();
       final list = prefs.getStringList(_keyRecentSearches) ?? [];
       if (mounted) setState(() => _recentSearches = list);
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.warn('PlayerSearch', '读取最近搜索历史失败: $e');
+    }
   }
 
   Future<void> _saveRecentSearch(String query) async {
@@ -107,7 +111,9 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
       }
       await prefs.setStringList(_keyRecentSearches, _recentSearches);
       if (mounted) setState(() {});
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.warn('PlayerSearch', '保存搜索历史失败: $e');
+    }
   }
 
   Future<void> _clearRecentSearches() async {
@@ -115,7 +121,9 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_keyRecentSearches);
       if (mounted) setState(() => _recentSearches = []);
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.warn('PlayerSearch', '清空搜索历史失败: $e');
+    }
   }
 
   void _onSearchInputChanged() {
@@ -222,7 +230,9 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.warn('PlayerSearch', '检索本地交手记录失败: $e');
+    }
 
     if (mounted) {
       setState(() {
@@ -245,17 +255,7 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
     });
 
     try {
-      String cookieHeader = widget.authService?.activeAccount?.cookieSession ?? '';
-      try {
-        final cookieManager = CookieManager.instance();
-        final cookies = await cookieManager.getCookies(
-          url: WebUri('https://www.streetfighter.com/6/buckler/zh-hans/'),
-        ).timeout(const Duration(seconds: 3));
-        final nativeHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-        if (nativeHeader.isNotEmpty) {
-          cookieHeader = nativeHeader;
-        }
-      } catch (_) {}
+      final String cookieHeader = widget.authService?.activeAccount?.effectiveCookieSession ?? '';
 
       final dio = Dio(BaseOptions(
         connectTimeout: const Duration(seconds: 12),
@@ -353,7 +353,9 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                 }
               }
             }
-          } catch (_) {}
+          } catch (e) {
+            AppLogger.instance.warn('PlayerSearch', '直连个人主页兜底查询失败: $e');
+          }
         }
       } else {
         final encQuery = Uri.encodeComponent(query);
@@ -415,6 +417,7 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
           platform: p.platform,
           clubName: p.clubName,
           authService: widget.authService,
+          notesService: widget.notesService,
         ),
       ),
     );
@@ -447,10 +450,15 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
     final isClaudeWarm = colors.isClaudeWarm;
     final hasInput = _searchController.text.trim().isNotEmpty;
 
+    final onAccent = colors.isClaudeWarm ? Colors.white : Colors.black;
+
     return Scaffold(
       backgroundColor: isClaudeWarm ? Colors.transparent : null,
       appBar: AppBar(
-        title: const Text('全网搜索玩家', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: IconThemeData(color: colors.textPrimary),
+        title: Text('全网搜索玩家', style: colors.titleStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(60),
           child: Padding(
@@ -500,13 +508,13 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: colors.accentPrimary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: onAccent,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   onPressed: _performNetworkSearch,
                   child: _isSearchingNetwork
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: onAccent))
                       : const Text('全网搜索', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                 ),
               ],
@@ -517,10 +525,12 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text('搜索模式: ', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
-              const SizedBox(width: 8),
               ChoiceChip(
                 label: const Text('Fighter ID 昵称'),
                 selected: !_isShortIdMode,
@@ -536,7 +546,6 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                   fontSize: 11,
                 ),
               ),
-              const SizedBox(width: 8),
               ChoiceChip(
                 label: const Text('10 位 Short ID'),
                 selected: _isShortIdMode,
@@ -601,7 +610,12 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                 children: [
                   const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                   const SizedBox(width: 12),
-                  Text('正在连接卡普空 Buckler 官方服务器全网匹配中...', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                  Flexible(
+                    child: Text(
+                      '正在连接卡普空 Buckler 官方服务器全网匹配中...',
+                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -637,10 +651,15 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                       width: double.infinity,
                       child: OutlinedButton.icon(
                         icon: Icon(Icons.open_in_browser, size: 16, color: colors.accentPrimary),
-                        label: Text('在内置浏览器中全网搜索 "${_searchController.text.trim()}"', style: TextStyle(color: colors.accentPrimary, fontSize: 12)),
+                        label: Text(
+                          '在内置浏览器中全网搜索 "${_searchController.text.trim()}"',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: colors.accentPrimary, fontSize: 12),
+                        ),
                         style: OutlinedButton.styleFrom(
                           side: BorderSide(color: colors.accentPrimary),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         ),
                         onPressed: () => _openInBrowserSearch(_searchController.text.trim()),
                       ),
@@ -665,7 +684,11 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                 children: [
                   Icon(Icons.person_search, size: 40, color: colors.textSecondary),
                   const SizedBox(height: 10),
-                  Text('本地暂无匹配的记录，点击右上角 "全网搜索" 可检索官方千万玩家', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
+                  Text(
+                    '本地暂无匹配的记录，点击右上角 "全网搜索" 可检索官方千万玩家',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -687,9 +710,13 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold),
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
         ),
       ],
     );
@@ -724,21 +751,21 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text(
-                            p.fighterId,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.textPrimary,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
+                        Text(
+                          p.fighterId,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
                           ),
                         ),
-                        const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                           decoration: BoxDecoration(
@@ -749,6 +776,8 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                           ),
                           child: Text(
                             p.sourceDescription,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: p.isOfficialNetwork ? colors.accentSecondary : colors.accentPrimary,
                               fontSize: 10,
@@ -759,7 +788,10 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         InkWell(
                           onTap: () {
@@ -772,6 +804,7 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                             );
                           },
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.tag, size: 12, color: colors.textSecondary),
                               Text(
@@ -783,32 +816,34 @@ class _PlayerSearchScreenState extends State<PlayerSearchScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
                         Text(
                           '•  ${platformType.displayName}',
                           style: TextStyle(color: colors.textSecondary, fontSize: 11),
                         ),
-                        if (p.clubName.isNotEmpty) ...[
-                          const SizedBox(width: 6),
+                        if (p.clubName.isNotEmpty)
                           Text(
                             '[${p.clubName}]',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: colors.textSecondary, fontSize: 11),
                           ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         RankBadge(rank: rank, showIconOnly: false),
-                        const SizedBox(width: 8),
                         Text(
                           p.mr > 0 ? '${p.mr} MR' : '${p.lp} LP',
                           style: TextStyle(color: colors.textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(width: 8),
                         Text(
                           '主力: ${char.nameZh}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: colors.textSecondary, fontSize: 11),
                         ),
                       ],

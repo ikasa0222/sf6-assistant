@@ -1,32 +1,14 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sf6_tracker/core/theme/app_theme.dart';
-import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
-import 'package:sf6_tracker/core/utils/app_logger.dart';
 import 'package:sf6_tracker/models/app_settings.dart';
-import 'package:sf6_tracker/models/club_model.dart';
-import 'package:sf6_tracker/services/auth_service.dart';
-import 'package:sf6_tracker/ui/screens/social/club_detail_screen.dart';
+import 'support/version_consistency_helper.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('v1.2.8 REQ-VER-001: Version and Build Metadata Synchronization', () {
-    test('AppLogger version and build number strictly match v1.2.8 / 2800', () {
-      expect(AppLogger.currentAppVersion, equals('v1.2.8'));
-      expect(AppLogger.currentBuildNumber, equals('2800'));
-
-      final report = AppLogger.instance.buildConciseDiagnosticSummary();
-      expect(report.contains('v1.2.8'), isTrue);
-      expect(report.contains('2800'), isTrue);
-    });
-
-    test('pubspec.yaml must be configured with version 1.2.8+2800', () {
-      final file = File('pubspec.yaml');
-      expect(file.existsSync(), isTrue);
-      final content = file.readAsStringSync();
-      expect(content.contains('version: 1.2.8+2800'), isTrue);
+    test('AppLogger, pubspec.yaml, local.properties, and diagnostic summary match dynamically', () {
+      expectDynamicVersionConsistency(minBuildNumber: 2800);
     });
   });
 

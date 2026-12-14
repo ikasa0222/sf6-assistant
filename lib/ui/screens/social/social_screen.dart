@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sf6_tracker/core/constants/app_colors.dart';
 import 'package:sf6_tracker/core/constants/characters.dart';
 import 'package:sf6_tracker/core/storage/secure_storage.dart';
 import 'package:sf6_tracker/core/theme/app_theme_colors.dart';
@@ -8,6 +7,7 @@ import 'package:sf6_tracker/models/club_model.dart';
 import 'package:sf6_tracker/models/account_profile.dart';
 import 'package:sf6_tracker/services/auth_service.dart';
 import 'package:sf6_tracker/services/battle_log_service.dart';
+import 'package:sf6_tracker/services/notes_service.dart';
 import 'package:sf6_tracker/services/social_service.dart';
 import 'package:sf6_tracker/services/stats_service.dart';
 import 'package:sf6_tracker/ui/screens/social/club_detail_screen.dart';
@@ -22,6 +22,7 @@ class SocialScreen extends StatefulWidget {
   final AuthService? authService;
   final BattleLogService? battleLogService;
   final StatsService? statsService;
+  final NotesService? notesService;
 
   const SocialScreen({
     super.key,
@@ -29,6 +30,7 @@ class SocialScreen extends StatefulWidget {
     this.authService,
     this.battleLogService,
     this.statsService,
+    this.notesService,
   });
 
   @override
@@ -40,23 +42,55 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
   bool _filterOnlyOnlineFriends = false;
   List<String> _followedIds = [];
   List<FriendModel> _followedPlayers = [];
+  String _lastIdentityKey = '';
+
+  String _computeIdentityKey() {
+    final acc = widget.authService?.activeAccount;
+    final plat = widget.authService?.activePlatform;
+    return '${acc?.id ?? ''}|${plat?.platformType.code ?? ''}|${plat?.shortId ?? ''}';
+  }
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _lastIdentityKey = _computeIdentityKey();
+    widget.authService?.addListener(_onAuthChanged);
     _loadFollowed();
   }
 
-  Future<void> _loadFollowed() async {
-    final ids = await StorageService.instance.getFollowedShortIds();
-    final players = await StorageService.instance.getFollowedPlayers();
-    if (mounted) {
-      setState(() {
-        _followedIds = ids;
-        _followedPlayers = players;
-      });
+  void _onAuthChanged() {
+    final newKey = _computeIdentityKey();
+    if (newKey != _lastIdentityKey) {
+      _lastIdentityKey = newKey;
+      if (mounted) {
+        setState(() {
+          _filterOnlyOnlineFriends = false;
+        });
+      }
+      _loadFollowed();
     }
+  }
+
+  Future<void> _loadFollowed() async {
+    final ownerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (ownerSid.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _followedIds = [];
+          _followedPlayers = [];
+        });
+      }
+      return;
+    }
+    final ids = await StorageService.instance.getFollowedShortIds(ownerShortId: ownerSid);
+    final players = await StorageService.instance.getFollowedPlayers(ownerShortId: ownerSid);
+    final latestOwnerSid = (widget.authService?.activePlatform?.shortId ?? '').trim();
+    if (!mounted || latestOwnerSid != ownerSid) return;
+    setState(() {
+      _followedIds = ids;
+      _followedPlayers = players;
+    });
   }
 
   bool _isPlayerFollowed(FriendModel f) {
@@ -72,6 +106,7 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    widget.authService?.removeListener(_onAuthChanged);
     _tabController.dispose();
     super.dispose();
   }
@@ -97,7 +132,10 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
       );
       _loadFollowed();
     } else {
-      await widget.socialService.loadSocialData(shortId: widget.authService?.activePlatform?.shortId);
+      await widget.socialService.loadSocialData(
+        shortId: widget.authService?.activePlatform?.shortId,
+        platform: widget.authService?.activePlatform?.platformType.code,
+      );
       _loadFollowed();
     }
   }
@@ -138,6 +176,7 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                         authService: widget.authService,
                         socialService: widget.socialService,
                         battleLogService: widget.battleLogService,
+                        notesService: widget.notesService,
                       ),
                     ),
                   );
@@ -309,12 +348,16 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              '仅看在线 (${onlineFriends.length})',
-                              style: TextStyle(
-                                color: _filterOnlyOnlineFriends ? colors.accentTertiary : colors.textSecondary,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
+                            Flexible(
+                              child: Text(
+                                '仅看在线 (${onlineFriends.length})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _filterOnlyOnlineFriends ? colors.accentTertiary : colors.textSecondary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                           ],
@@ -354,6 +397,7 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                           isOnline: friend.isOnline,
                           statusText: friend.statusText,
                           authService: widget.authService,
+                          notesService: widget.notesService,
                         ),
                       ),
                     ).then((_) => _loadFollowed());
@@ -426,7 +470,10 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                               ),
                               const SizedBox(height: 5),
                               // Line 2: Online Status & Character
-                              Row(
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -446,20 +493,25 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                                           ),
                                         ),
                                         const SizedBox(width: 5),
-                                        Text(
-                                          friend.isOnline ? friend.statusText : '离线',
-                                          style: TextStyle(
-                                            color: statusColor,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
+                                        Flexible(
+                                          child: Text(
+                                            friend.isOnline ? friend.statusText : '离线',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: statusColor,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
                                   Text(
                                     Sf6Characters.getById(friend.mainCharacterId).nameZh,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(color: colors.textSecondary, fontSize: 11),
                                   ),
                                 ],
@@ -487,7 +539,8 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                           onPressed: () async {
-                            final nowFollowed = await StorageService.instance.toggleFollowPlayer(friend);
+                            final ownerSid = widget.authService?.activePlatform?.shortId;
+                            final nowFollowed = await StorageService.instance.toggleFollowPlayer(friend, ownerShortId: ownerSid);
                             await _loadFollowed();
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -547,7 +600,7 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: colors.accentPrimary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: colors.isClaudeWarm ? Colors.white : Colors.black,
                   ),
                   icon: const Icon(Icons.sync, size: 18),
                   label: const Text('一键同步战队信息', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -590,6 +643,7 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                           club: club,
                           authService: widget.authService!,
                           battleLogService: widget.battleLogService,
+                          notesService: widget.notesService,
                         ),
                       ),
                     ).then((_) => _loadFollowed());
@@ -691,6 +745,8 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                                 const SizedBox(height: 4),
                                 Text(
                                   '[${club.tag.isNotEmpty ? club.tag : "CLUB"}]  •  ID: ${club.clubId.isNotEmpty ? club.clubId : "保密"}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(color: colors.textTertiary, fontSize: 11),
                                 ),
                               ],
@@ -792,10 +848,15 @@ class _SocialScreenState extends State<SocialScreen> with SingleTickerProviderSt
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '点击进入二级页面查看完整成员列表与切磋',
-                            style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.w600),
+                          Expanded(
+                            child: Text(
+                              '点击进入二级页面查看完整成员列表与切磋',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: colors.accentPrimary, fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Icon(Icons.arrow_forward, size: 13, color: colors.accentPrimary),
                         ],
                       ),
